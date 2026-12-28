@@ -67,6 +67,7 @@ tmp/
 temp/
 *.tmp
 *.bak
+.playwright-mcp/
 
 # Editors & IDEs
 .vscode/*

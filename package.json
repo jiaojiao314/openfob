@@ -1,0 +1,32 @@
+{
+  "name": "openfob",
+  "version": "0.1.0-sprint0a",
+  "private": true,
+  "description": "Multi-user voice collaboration for controlled computer use (Sprint 0A D2 baseline)",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "packageManager": "pnpm@10.13.1",
+  "workspaces": [
+    "packages/*",
+    "packages/executors/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "clean": "rm -rf packages/host-daemon/dist packages/executors/playwright-mcp/dist apps/demo-app/dist scripts/dist tsconfig.tsbuildinfo",
+    "test": "npm run build && node --no-warnings=ExperimentalWarning --test packages/host-daemon/dist/test/*.test.js packages/executors/playwright-mcp/dist/test/*.test.js apps/demo-app/dist/test/*.test.js",
+    "inspect:od2": "npm run build && node --no-warnings=ExperimentalWarning scripts/dist/inspect-playwright-mcp.js",
+    "bench:d2": "npm run build && node --no-warnings=ExperimentalWarning scripts/dist/bench-d2.js",
+    "demo": "npm run build && node apps/demo-app/dist/src/cli.js"
+  },
+  "devDependencies": {
+    "@openfob/demo-app": "workspace:*",
+    "@openfob/executor-playwright-mcp": "workspace:*",
+    "@openfob/host-daemon": "workspace:*",
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.3"
+  }
+}
