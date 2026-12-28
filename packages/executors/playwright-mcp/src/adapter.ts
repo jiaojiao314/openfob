@@ -200,6 +200,34 @@ export class PlaywrightMcpAdapter {
         value: targetNode.value,
       };
 
+      // @playwright/mcp 0.0.88 implements slowly=true with
+      // pressSequentially(), which appends to the current value. Clear the
+      // field first so a slow, interruptible edit retains set_text's
+      // replacement semantics and receives the same genuine readback check.
+      if (action.slowly && targetNode.value) {
+        const clearRes = await this.callGuardedTool(
+          'browser_type',
+          {
+            target: action.targetRef,
+            element: action.element ?? targetNode.name,
+            text: '',
+            submit: false,
+          },
+          targetNode,
+        );
+        if (clearRes.isError) {
+          return {
+            status: 'failed',
+            before: beforeSummary,
+            after: null,
+            readbackVerified: false,
+            frameId: this.latestFrameId,
+            pageUrl: this.latestSnapshot.pageUrl,
+            reason: `MCP_ACTION_REJECTED: ${extractText(clearRes)}`,
+          };
+        }
+      }
+
       const callRes = await this.callGuardedTool(
         'browser_type',
         {
