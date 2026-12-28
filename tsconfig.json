@@ -27,6 +27,15 @@
     },
     {
       "path": "./apps/room-web"
+    },
+    {
+      "path": "./packages/net-telemetry"
+    },
+    {
+      "path": "./apps/scenarios-playground"
+    },
+    {
+      "path": "./spikes/od4-desktop-ime"
     }
   ]
 }

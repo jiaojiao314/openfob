@@ -1,5 +1,6 @@
 // @ts-nocheck
 import http from 'node:http';
+import net from 'node:net';
 import { readFile } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -70,6 +71,19 @@ export function createRoomServer(options={}){
    if(req.method==='GET' && u.pathname==='/app.js'){res.writeHead(200,{'content-type':'text/javascript; charset=utf-8'});return res.end(await readFile(join(publicDir,'app.js')));}
    if(req.method==='GET' && u.pathname==='/styles.css'){res.writeHead(200,{'content-type':'text/css; charset=utf-8'});return res.end(await readFile(join(publicDir,'styles.css')));}
    res.writeHead(404);res.end('Not found');
+ });
+
+ server.on('upgrade',(req, clientSocket, head)=>{
+   if (!controlCoreUrl || !(req.url === '/ws' || req.url?.startsWith('/ws?') || req.url?.startsWith('/api/proxy/ws'))) { clientSocket.destroy(); return; }
+   try {
+     const upstream = new URL(controlCoreUrl);
+     const targetPath = req.url.startsWith('/api/proxy/ws') ? req.url.slice('/api/proxy'.length) : req.url;
+     const headers = Object.entries(req.headers).filter(([k])=>k !== 'host').map(([k,v])=>`${k}: ${Array.isArray(v)?v.join(', '):v ?? ''}`).join('\r\n');
+     const upstreamSocket = net.connect(Number(upstream.port || (upstream.protocol === 'https:' ? 443 : 80)), upstream.hostname);
+     const cleanup=()=>{if(!clientSocket.destroyed)clientSocket.destroy();if(!upstreamSocket.destroyed)upstreamSocket.destroy();};
+     upstreamSocket.once('connect',()=>{upstreamSocket.write(`GET ${targetPath} HTTP/1.1\r\nHost: ${upstream.host}\r\n${headers}\r\n\r\n`);if(head.length)upstreamSocket.write(head);clientSocket.pipe(upstreamSocket);upstreamSocket.pipe(clientSocket);});
+     upstreamSocket.on('error',cleanup); clientSocket.on('error',cleanup); upstreamSocket.on('close',cleanup); clientSocket.on('close',cleanup);
+   } catch { clientSocket.destroy(); }
  });
  return {server,simulator:sim,start(){return new Promise((resolve,reject)=>{server.once('error',reject);server.listen((options.port ?? Number(process.env.PORT) ?? 14100),()=>resolve(server.address()));});}, stop(){return new Promise(r=>server.close(()=>r()));}};
 }
