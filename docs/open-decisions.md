@@ -10,7 +10,7 @@
 | --- | --- | --- | --- | --- |
 | [OD-1](#od-1) | 复用 AirLink 插件还是独立实现小房间 | Sprint 0A D1 | `room.ts` 扩展点能否承载准入、主持权与 `epoch` 而不改核心调度 | 已定案 |
 | [OD-2](#od-2) | `playwright-mcp` 固定提交哈希与滚动工具名称 | Sprint 0A D2 | 实地拉取最新稳定版，核对工具清单与 LICENSE | 已定案 |
-| [OD-3](#od-3) | 本机配对交互（6 位配对码 vs 本地回调）与参会者登录方式 | Sprint 0A D3 | 兼顾 10 分钟内跑通体验与防未准入越权 | 待决 |
+| [OD-3](#od-3) | 本机配对交互（6 位配对码 vs 本地回调）与参会者登录方式 | Sprint 0A D3 | 兼顾 10 分钟内跑通体验与防未准入越权 | 已定案 |
 | [OD-4](#od-4) | 桌面中文输入方案（`open-skydive` 原生 vs Accessibility API / 受控剪贴板） | Sprint 0B D6–D7 | 20 次中英混排输入成功率 ≥ 19/20 且原剪贴板 0 泄露 | 待决 |
 | [OD-5](#od-5) | 上线 ASR、意图模型与桌面视觉模型供应商 | Sprint 0B D8–D9 | 离线回放集与在线沙箱双基准对比结果 + 数据出境合规评估 | 待决 |
 
@@ -65,7 +65,7 @@
 
 ## OD-3：本机配对交互（6 位配对码 vs 本地回调）与参会者登录方式
 
-- **当前状态**：待决
+- **当前状态**：已定案
 - **决定时点**：Sprint 0A D3
 - **关联章节**：[architecture-v0.4.md](./architecture-v0.4.md) §06、§10、§12、§14
 - **背景与候选项**：
@@ -76,10 +76,17 @@
 - **判定依据**：
   - 兼顾陌生开发者 10 分钟内跑通的上手体验；
   - 满足防未准入越权要求（未准入成员 0 次受控、已移除成员及旧令牌/同名设备无法重获控制）。
-- **结论记录（待填写）**：
-  - **最终决策**：_待 Sprint 0A D3 填写_
-  - **决策日期**：_YYYY-MM-DD_
-  - **实验依据 / 链接**：_待补充_
+- **结论记录**：
+  - **最终决策**：**采用方案 A（6 位一次性数字配对码 + 所有者点击准入）**。
+    - **本机配对**：`Host Daemon` 启动后主动外连协作服务（无需开放入站本地监听端口，避免 localhost CSRF / 端口冲突风险），由服务端生成带短有效期（默认 120s）、一次性消费、带失败限频（默认 60s 内最多 5 次）的 **6 位数字配对码**；所有者在房间端提交配对码完成绑定，服务端签发长期设备凭据与初始 `(roomSessionId, epoch=1)`；重新配对自动换发新 `roomSessionId`、递增 `epoch` 并吊销旧设备凭据。
+    - **参会者登录与准入**：参会者通过邀请链接输入昵称获取短期会话令牌，默认进入**只看态（`admitted=false`, `canBeDirected=false`）**；仅所有者可签发 `member.admitted`（并递增 `epoch`）；未准入成员严禁被点名或接收主持权；被移除成员旧会话令牌立即失效并触发 LiveKit 房间令牌撤销与房间轮换；同一人多设备登录时同一时刻仅绑定一个发令会话（新绑定自动撤销旧设备发令权并升 `epoch`）。
+  - **D3 落地位置**：
+    - 配对码生成/校验/限频与成员准入/移除/多设备互斥：[`packages/control-core/src/room-engine.ts`](../packages/control-core/src/room-engine.ts)（`requestPairingCode`、`completePairing`、`joinParticipant`、`admitMember`、`removeMember`、`bindUserCommandDevice`）
+    - SQLite WAL 持久化表（`pairing_codes`、`device_credentials`、`members`、`rooms`、`audit_events`）：[`packages/control-core/src/store.ts`](../packages/control-core/src/store.ts)
+    - LiveKit 短有效期令牌与移除轮换：[`packages/control-core/src/livekit.ts`](../packages/control-core/src/livekit.ts)
+    - HTTP / WebSocket 控制面与 Host Daemon 外连客户端：[`packages/control-core/src/server.ts`](../packages/control-core/src/server.ts)、[`packages/control-core/src/daemon-client.ts`](../packages/control-core/src/daemon-client.ts)
+  - **决策日期**：2026-12-28
+  - **实验依据 / 链接**：[Sprint 0A D3 实测报告：控制核心、准入与主持权 30 次验收及版本绑定日志](./sprint-0a/d3-control-core-room.md)（配对安全单测 + §13 6×5=30 次准入与主持权测试全通过，未准入成员 0 次受控、旧主持人提案 0 次执行、伪造移交 0 次成功）
 
 ---
 

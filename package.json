@@ -2,7 +2,7 @@
   "name": "openfob",
   "version": "0.1.0-sprint0a",
   "private": true,
-  "description": "Multi-user voice collaboration for controlled computer use (Sprint 0A D2 baseline)",
+  "description": "Multi-user voice collaboration for controlled computer use (Sprint 0A D3 baseline)",
   "license": "Apache-2.0",
   "type": "module",
   "engines": {
@@ -16,13 +16,15 @@
   ],
   "scripts": {
     "build": "tsc -b",
-    "clean": "rm -rf packages/host-daemon/dist packages/executors/playwright-mcp/dist apps/demo-app/dist scripts/dist tsconfig.tsbuildinfo",
-    "test": "npm run build && node --no-warnings=ExperimentalWarning --test packages/host-daemon/dist/test/*.test.js packages/executors/playwright-mcp/dist/test/*.test.js apps/demo-app/dist/test/*.test.js",
+    "clean": "rm -rf packages/control-core/dist packages/host-daemon/dist packages/executors/playwright-mcp/dist apps/demo-app/dist scripts/dist tsconfig.tsbuildinfo",
+    "test": "npm run build && node --no-warnings=ExperimentalWarning --test packages/control-core/dist/test/*.test.js packages/host-daemon/dist/test/*.test.js packages/executors/playwright-mcp/dist/test/*.test.js apps/demo-app/dist/test/*.test.js",
     "inspect:od2": "npm run build && node --no-warnings=ExperimentalWarning scripts/dist/inspect-playwright-mcp.js",
     "bench:d2": "npm run build && node --no-warnings=ExperimentalWarning scripts/dist/bench-d2.js",
+    "sim:d3": "npm run build && node --no-warnings=ExperimentalWarning scripts/dist/sim-d3-room.js",
     "demo": "npm run build && node apps/demo-app/dist/src/cli.js"
   },
   "devDependencies": {
+    "@openfob/control-core": "workspace:*",
     "@openfob/demo-app": "workspace:*",
     "@openfob/executor-playwright-mcp": "workspace:*",
     "@openfob/host-daemon": "workspace:*",
