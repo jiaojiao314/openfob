@@ -1,0 +1,13 @@
+listening-port=3478
+# TLS/443 fallback for restrictive networks. Provide real certs outside this example.
+tls-listening-port=443
+cert=/etc/coturn/tls/fullchain.pem
+pkey=/etc/coturn/tls/privkey.pem
+realm=turn.example.invalid
+fingerprint
+lt-cred-mech
+use-auth-secret
+static-auth-secret=REPLACE_WITH_RANDOM_SHARED_SECRET
+# REST credentials are username=expiry timestamp and HMAC-SHA1(secret, username), base64.
+# Never commit a real secret. Rotate it through a secret manager.
+no-cli
