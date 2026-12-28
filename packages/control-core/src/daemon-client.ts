@@ -1,6 +1,18 @@
 import { EventEmitter } from 'node:events';
 import WebSocket from 'ws';
-import type { ObserveAckInput, ObserveRequestEvent, StopAckInput, StopRequestEvent } from './types.js';
+import type {
+  DaemonObserveRequestMessage,
+  DaemonObserveResponseMessage,
+  DaemonStepRequestMessage,
+  DaemonStepResultMessage,
+  DaemonStepStatusRequestMessage,
+  DaemonStepStatusResponseMessage,
+  ObserveAckInput,
+  ObserveRequestEvent,
+  OwnerResumedEvent,
+  StopAckInput,
+  StopRequestEvent,
+} from './types.js';
 
 export interface DaemonControlClientOptions {
   wsUrl: string;
@@ -11,10 +23,37 @@ export interface DaemonControlClientOptions {
   heartbeatIntervalMs?: number;
   /** Auto-revoke & local stop threshold when heartbeat acks stop arriving (v0.4 §11: default 3,000 ms). */
   heartbeatTimeoutMs?: number;
+  /** Invoked on `daemon.welcome` once authenticated with (roomSessionId, epoch, taskState). */
+  onWelcome?: (info: {
+    roomId: string | null;
+    roomSessionId: string | null;
+    epoch: number;
+    taskState?: string;
+  }) => Promise<void> | void;
+  /** Invoked on epoch-advancing events (`member.admitted`, `grant.changed`, `host.transfer`, `epoch.sync`). */
+  onEpochSync?: (info: {
+    roomSessionId: string;
+    epoch: number;
+    eventType: string;
+  }) => Promise<void> | void;
   /** Local handler invoked when control-core sends `stop.request` (or local heartbeat watchdog trips). */
   onStopRequest?: (req: StopRequestEvent) => Promise<StopAckInput> | StopAckInput;
   /** Local handler invoked when control-core sends `observe.request` after `stop.ack`. */
   onObserveRequest?: (req: ObserveRequestEvent) => Promise<ObserveAckInput> | ObserveAckInput;
+  /** Local handler invoked when owner resumes execution after pause (`owner.resumed`). */
+  onOwnerResume?: (evt: OwnerResumedEvent) => Promise<{ frameId?: number; ok: boolean; error?: string }> | { frameId?: number; ok: boolean; error?: string };
+  /** Local handler invoked when control-core requests an on-demand accessibility snapshot. */
+  onDaemonObserve?: (
+    req: DaemonObserveRequestMessage,
+  ) => Promise<Omit<DaemonObserveResponseMessage, 'type'>> | Omit<DaemonObserveResponseMessage, 'type'>;
+  /** Local handler invoked when control-core dispatches a single Track A `step.request`. */
+  onStepRequest?: (
+    req: DaemonStepRequestMessage,
+  ) => Promise<Omit<DaemonStepResultMessage, 'type'>> | Omit<DaemonStepResultMessage, 'type'>;
+  /** Local handler invoked during receipt-loss recovery (`step.status.request`: WAL lookup + fresh observe). */
+  onStepStatusRequest?: (
+    req: DaemonStepStatusRequestMessage,
+  ) => Promise<Omit<DaemonStepStatusResponseMessage, 'type'>> | Omit<DaemonStepStatusResponseMessage, 'type'>;
   /** Callback invoked when local 3s heartbeat watchdog auto-revokes authorization & stops. */
   onLocalAutoStop?: (info: {
     roomSessionId: string | null;
@@ -37,8 +76,14 @@ export class HostDaemonControlClient extends EventEmitter {
   private deviceCredentialToken: string | null;
   private readonly heartbeatIntervalMs: number;
   private readonly heartbeatTimeoutMs: number;
+  private readonly onWelcome?: DaemonControlClientOptions['onWelcome'];
+  private readonly onEpochSync?: DaemonControlClientOptions['onEpochSync'];
   private readonly onStopRequest?: DaemonControlClientOptions['onStopRequest'];
   private readonly onObserveRequest?: DaemonControlClientOptions['onObserveRequest'];
+  private readonly onOwnerResume?: DaemonControlClientOptions['onOwnerResume'];
+  private readonly onDaemonObserve?: DaemonControlClientOptions['onDaemonObserve'];
+  private readonly onStepRequest?: DaemonControlClientOptions['onStepRequest'];
+  private readonly onStepStatusRequest?: DaemonControlClientOptions['onStepStatusRequest'];
   private readonly onLocalAutoStop?: DaemonControlClientOptions['onLocalAutoStop'];
 
   private ws: WebSocket | null = null;
@@ -53,6 +98,7 @@ export class HostDaemonControlClient extends EventEmitter {
   private frameCounter = 1;
   private autoRespondStop = true;
   private autoRespondObserve = true;
+  private dropStepResultPredicate: ((result: Omit<DaemonStepResultMessage, 'type'>) => boolean) | null = null;
 
   constructor(options: DaemonControlClientOptions) {
     super();
@@ -62,8 +108,14 @@ export class HostDaemonControlClient extends EventEmitter {
     this.deviceCredentialToken = options.deviceCredentialToken ?? null;
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 1_000;
     this.heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? 3_000;
+    this.onWelcome = options.onWelcome;
+    this.onEpochSync = options.onEpochSync;
     this.onStopRequest = options.onStopRequest;
     this.onObserveRequest = options.onObserveRequest;
+    this.onOwnerResume = options.onOwnerResume;
+    this.onDaemonObserve = options.onDaemonObserve;
+    this.onStepRequest = options.onStepRequest;
+    this.onStepStatusRequest = options.onStepStatusRequest;
     this.onLocalAutoStop = options.onLocalAutoStop;
   }
 
@@ -91,6 +143,16 @@ export class HostDaemonControlClient extends EventEmitter {
   setAutoAck(opts: { stop?: boolean; observe?: boolean }): void {
     if (opts.stop !== undefined) this.autoRespondStop = opts.stop;
     if (opts.observe !== undefined) this.autoRespondObserve = opts.observe;
+  }
+
+  /**
+   * Fault-injection hook: drop outbound `step.result` packets matching `predicate`
+   * (simulating receipt packet loss on the Host Daemon -> Control Plane link, v0.4 §09 & §11).
+   */
+  setDropStepResult(
+    predicate: ((result: Omit<DaemonStepResultMessage, 'type'>) => boolean) | null,
+  ): void {
+    this.dropStepResultPredicate = predicate;
   }
 
   setCredentials(roomId: string, deviceCredentialToken: string): void {
@@ -136,17 +198,29 @@ export class HostDaemonControlClient extends EventEmitter {
           this.roomId = (msg.roomId as string | null) ?? this.roomId;
           this.activeRoomSessionId = (msg.roomSessionId as string | null) ?? null;
           this.localEpoch = Number(msg.epoch ?? 0);
-          this.localGateState = 'active';
+          const taskState = typeof msg.taskState === 'string' ? msg.taskState : undefined;
+          this.localGateState = taskState === 'paused' || taskState === 'unknown' ? 'paused' : 'active';
           this.authorizationRevoked = false;
           this.lastHeartbeatAckAtMs = Date.now();
           this.startHeartbeatLoops();
-          if (!settled) {
-            settled = true;
-            resolve({ roomSessionId: this.activeRoomSessionId, epoch: this.localEpoch });
-          }
+          void Promise.resolve(
+            this.onWelcome?.({
+              roomId: this.roomId,
+              roomSessionId: this.activeRoomSessionId,
+              epoch: this.localEpoch,
+              taskState,
+            }),
+          ).finally(() => {
+            if (!settled) {
+              settled = true;
+              resolve({ roomSessionId: this.activeRoomSessionId, epoch: this.localEpoch });
+            }
+          });
           return;
         }
-        void this.handleServerMessage(msg);
+        void this.handleServerMessage(msg).catch((err) => {
+          this.emit('handler.error', err);
+        });
       });
     });
   }
@@ -205,6 +279,160 @@ export class HostDaemonControlClient extends EventEmitter {
           };
       this.localGateState = 'active';
       this.send({ type: 'observe.ack', ...ack });
+      return;
+    }
+
+    if (
+      msg.type === 'member.admitted' ||
+      msg.type === 'grant.changed' ||
+      msg.type === 'host.transfer' ||
+      msg.type === 'epoch.sync'
+    ) {
+      const roomSessionId = typeof msg.roomSessionId === 'string' ? msg.roomSessionId : this.activeRoomSessionId;
+      const epoch = typeof msg.epoch === 'number' ? msg.epoch : this.localEpoch;
+      if (roomSessionId) {
+        this.activeRoomSessionId = roomSessionId;
+      }
+      if (epoch > this.localEpoch) {
+        this.localEpoch = epoch;
+      }
+      if (roomSessionId) {
+        await this.onEpochSync?.({
+          roomSessionId,
+          epoch: this.localEpoch,
+          eventType: String(msg.type),
+        });
+      }
+      this.emit(String(msg.type), msg);
+      return;
+    }
+
+    if (msg.type === 'owner.resumed') {
+      const evt = msg as unknown as OwnerResumedEvent;
+      this.activeRoomSessionId = evt.roomSessionId;
+      this.localEpoch = Math.max(this.localEpoch, evt.epoch);
+      this.localGateState = 'active';
+      this.authorizationRevoked = false;
+      this.emit('owner.resumed', evt);
+      try {
+        const res = this.onOwnerResume
+          ? await this.onOwnerResume(evt)
+          : { ok: true };
+        this.send({
+          type: 'owner.resumed.ack',
+          roomSessionId: evt.roomSessionId,
+          epoch: evt.epoch,
+          ...res,
+        });
+      } catch (err) {
+        this.send({
+          type: 'owner.resumed.ack',
+          roomSessionId: evt.roomSessionId,
+          epoch: evt.epoch,
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return;
+    }
+
+    if (msg.type === 'daemon.observe.request') {
+      const req = msg as unknown as DaemonObserveRequestMessage;
+      this.emit('daemon.observe.request', req);
+      try {
+        const resp = this.onDaemonObserve
+          ? await this.onDaemonObserve(req)
+          : {
+              requestId: req.requestId,
+              roomSessionId: req.roomSessionId,
+              epoch: req.epoch,
+              ok: false,
+              error: 'NO_OBSERVE_HANDLER',
+            };
+        this.send({ type: 'daemon.observe.response', ...resp });
+      } catch (err) {
+        this.send({
+          type: 'daemon.observe.response',
+          requestId: req.requestId,
+          roomSessionId: req.roomSessionId,
+          epoch: req.epoch,
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return;
+    }
+
+    if (msg.type === 'step.request') {
+      const req = msg as unknown as DaemonStepRequestMessage;
+      this.emit('step.request', req);
+      let result: Omit<DaemonStepResultMessage, 'type'>;
+      try {
+        result = this.onStepRequest
+          ? await this.onStepRequest(req)
+          : {
+              stepId: req.stepId,
+              runId: req.runId,
+              roomSessionId: req.roomSessionId,
+              epoch: req.epoch,
+              status: 'failed',
+              before: null,
+              after: null,
+              reason: 'NO_STEP_HANDLER',
+            };
+      } catch (err) {
+        result = {
+          stepId: req.stepId,
+          runId: req.runId,
+          roomSessionId: req.roomSessionId,
+          epoch: req.epoch,
+          status: 'failed',
+          before: null,
+          after: null,
+          reason: err instanceof Error ? err.message : String(err),
+        };
+      }
+
+      if (this.dropStepResultPredicate && this.dropStepResultPredicate(result)) {
+        this.emit('step.result.dropped', result);
+        return;
+      }
+      this.send({ type: 'step.result', ...result });
+      return;
+    }
+
+    if (msg.type === 'step.status.request') {
+      const req = msg as unknown as DaemonStepStatusRequestMessage;
+      this.emit('step.status.request', req);
+      try {
+        const resp = this.onStepStatusRequest
+          ? await this.onStepStatusRequest(req)
+          : {
+              requestId: req.requestId,
+              roomSessionId: req.roomSessionId,
+              epoch: req.epoch,
+              stepId: req.stepId,
+              found: false,
+              status: 'not_found' as const,
+              result: null,
+              observation: null,
+              error: 'NO_STEP_STATUS_HANDLER',
+            };
+        this.send({ type: 'step.status.response', ...resp });
+      } catch (err) {
+        this.send({
+          type: 'step.status.response',
+          requestId: req.requestId,
+          roomSessionId: req.roomSessionId,
+          epoch: req.epoch,
+          stepId: req.stepId,
+          found: false,
+          status: 'unknown' as const,
+          result: null,
+          observation: null,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
       return;
     }
 

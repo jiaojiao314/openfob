@@ -348,6 +348,7 @@ export function renderDemoPage(initialState: DemoAppState): string {
     let undoTimer = null;
     let undoCountdown = 0;
     let publishClicks = 0;
+    const pendingTextFlushes = new Map();
 
     function getTitleInput() {
       return document.getElementById('field-title');
@@ -365,46 +366,64 @@ export function renderDemoPage(initialState: DemoAppState): string {
         const el = document.getElementById(id);
         if (el && !el.dataset.bound) {
           el.dataset.bound = '1';
-          let debounceTimer = null;
           const flush = () => {
-            if (debounceTimer) {
-              clearTimeout(debounceTimer);
-              debounceTimer = null;
+            const existing = pendingTextFlushes.get(field);
+            if (existing) {
+              clearTimeout(existing.timer);
+              pendingTextFlushes.delete(field);
             }
-            commitPatch({ [field]: el.value });
+            return commitPatch({ [field]: el.value });
           };
           el.addEventListener('input', () => {
             syncLocalPreview(field, el.value);
-            if (debounceTimer) clearTimeout(debounceTimer);
-            debounceTimer = setTimeout(flush, 40);
+            const existing = pendingTextFlushes.get(field);
+            if (existing) clearTimeout(existing.timer);
+            const timer = setTimeout(() => {
+              pendingTextFlushes.delete(field);
+              void commitPatch({ [field]: el.value });
+            }, 40);
+            pendingTextFlushes.set(field, { timer, el, flush });
           });
-          el.addEventListener('change', flush);
+          el.addEventListener('change', () => { void flush(); });
+          el.addEventListener('blur', () => {
+            if (pendingTextFlushes.has(field)) {
+              void flush();
+            }
+          });
         }
       }
 
       const showPriceEl = document.getElementById('field-show-price');
       if (showPriceEl && !showPriceEl.dataset.bound) {
         showPriceEl.dataset.bound = '1';
-        showPriceEl.addEventListener('change', () => commitPatch({ showPrice: showPriceEl.checked }));
+        showPriceEl.addEventListener('change', () => { void commitPatchAfterPending({ showPrice: showPriceEl.checked }); });
       }
 
       const btnColorEl = document.getElementById('field-button-color');
       if (btnColorEl && !btnColorEl.dataset.bound) {
         btnColorEl.dataset.bound = '1';
-        btnColorEl.addEventListener('change', () => commitPatch({ buttonColor: btnColorEl.value }));
+        btnColorEl.addEventListener('change', () => { void commitPatchAfterPending({ buttonColor: btnColorEl.value }); });
       }
 
       const phoneEl = document.getElementById('field-require-phone');
       if (phoneEl && !phoneEl.dataset.bound) {
         phoneEl.dataset.bound = '1';
-        phoneEl.addEventListener('change', () => commitPatch({ requirePhone: phoneEl.checked }));
+        phoneEl.addEventListener('change', () => { void commitPatchAfterPending({ requirePhone: phoneEl.checked }); });
       }
 
       const companyEl = document.getElementById('field-require-company');
       if (companyEl && !companyEl.dataset.bound) {
         companyEl.dataset.bound = '1';
-        companyEl.addEventListener('change', () => commitPatch({ requireCompany: companyEl.checked }));
+        companyEl.addEventListener('change', () => { void commitPatchAfterPending({ requireCompany: companyEl.checked }); });
       }
+    }
+
+    async function commitPatchAfterPending(patch) {
+      const pending = Array.from(pendingTextFlushes.values());
+      for (const item of pending) {
+        await item.flush();
+      }
+      await commitPatch(patch);
     }
 
     function syncLocalPreview(field, value) {
@@ -508,21 +527,36 @@ export function renderDemoPage(initialState: DemoAppState): string {
       const prevGen = appState.domGeneration;
       appState = nextState;
 
+      // Authoritative server reset / rollback / undo cancels any pending local text debounces
+      if (!showUndo) {
+        for (const item of pendingTextFlushes.values()) {
+          clearTimeout(item.timer);
+        }
+        pendingTextFlushes.clear();
+        if (appState.currentStep <= 0) {
+          if (undoTimer) {
+            clearInterval(undoTimer);
+            undoTimer = null;
+          }
+          document.getElementById('undo-bar').classList.remove('visible');
+        }
+      }
+
       if (nextState.domGeneration !== prevGen) {
         replaceTitleDomNode(nextState.domGeneration);
       }
 
       const cfg = appState.config;
       const titleEl = getTitleInput();
-      if (titleEl && titleEl.value !== cfg.title) titleEl.value = cfg.title;
+      if (titleEl && (!showUndo || !pendingTextFlushes.has('title')) && titleEl.value !== cfg.title) titleEl.value = cfg.title;
       const subtitleEl = document.getElementById('field-subtitle');
-      if (subtitleEl.value !== cfg.subtitle) subtitleEl.value = cfg.subtitle;
+      if ((!showUndo || !pendingTextFlushes.has('subtitle')) && subtitleEl.value !== cfg.subtitle) subtitleEl.value = cfg.subtitle;
       const showPriceEl = document.getElementById('field-show-price');
       showPriceEl.checked = Boolean(cfg.showPrice);
       const priceTextEl = document.getElementById('field-price-text');
-      if (priceTextEl.value !== cfg.priceText) priceTextEl.value = cfg.priceText;
+      if ((!showUndo || !pendingTextFlushes.has('priceText')) && priceTextEl.value !== cfg.priceText) priceTextEl.value = cfg.priceText;
       const btnTextEl = document.getElementById('field-button-text');
-      if (btnTextEl.value !== cfg.buttonText) btnTextEl.value = cfg.buttonText;
+      if ((!showUndo || !pendingTextFlushes.has('buttonText')) && btnTextEl.value !== cfg.buttonText) btnTextEl.value = cfg.buttonText;
       const btnColorEl = document.getElementById('field-button-color');
       btnColorEl.value = cfg.buttonColor;
       const phoneEl = document.getElementById('field-require-phone');

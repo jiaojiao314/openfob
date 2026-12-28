@@ -13,7 +13,9 @@
     }
   },
   "dependencies": {
-    "@openfob/executor-playwright-mcp": "workspace:*"
+    "@openfob/control-core": "workspace:*",
+    "@openfob/executor-playwright-mcp": "workspace:*",
+    "@openfob/model-gateway": "workspace:*"
   },
   "devDependencies": {
     "@openfob/demo-app": "workspace:*"

@@ -264,6 +264,32 @@ export class PersistentBrowserHost {
     }
   }
 
+  /**
+   * Host-side local CDP screenshot capture for human-verifiable demo artifacts.
+   * Never exposed to the LLM or Track A MCP whitelist.
+   */
+  async capturePageScreenshot(): Promise<Buffer> {
+    if (!this.isAlive()) {
+      throw new Error('Cannot capture screenshot: browser host is not alive.');
+    }
+    const res = await fetch(`${this.cdpEndpoint}/json/list`);
+    if (!res.ok) {
+      throw new Error(`Failed to query CDP targets: HTTP ${res.status}`);
+    }
+    const targets = (await res.json()) as Array<{ type: string; webSocketDebuggerUrl?: string }>;
+    const page = targets.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
+    if (!page?.webSocketDebuggerUrl) {
+      throw new Error('No active page target available for CDP screenshot.');
+    }
+    const result = (await sendCdpCommand(page.webSocketDebuggerUrl, 'Page.captureScreenshot', {
+      format: 'png',
+    })) as { data?: string };
+    if (!result?.data) {
+      throw new Error('CDP Page.captureScreenshot returned empty image data.');
+    }
+    return Buffer.from(result.data, 'base64');
+  }
+
   async close(): Promise<void> {
     const child = this.child;
     this.child = null;

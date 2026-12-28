@@ -914,6 +914,13 @@ export class ControlCoreEngine extends EventEmitter {
 
     if (stopRequest) {
       this.emitControl(room.roomId, stopRequest);
+    } else {
+      this.emitControl(room.roomId, {
+        type: 'epoch.sync',
+        roomSessionId: room.roomSessionId,
+        epoch: nextEpoch,
+        reason: 'USER_DEVICE_BOUND',
+      });
     }
 
     return {
@@ -1054,6 +1061,13 @@ export class ControlCoreEngine extends EventEmitter {
 
     if (stopRequest) {
       this.emitControl(room.roomId, stopRequest);
+    } else {
+      this.emitControl(room.roomId, {
+        type: 'epoch.sync',
+        roomSessionId: room.roomSessionId,
+        epoch: nextEpoch,
+        reason: 'MEMBER_REMOVED',
+      });
     }
 
     return {
@@ -1087,8 +1101,8 @@ export class ControlCoreEngine extends EventEmitter {
         'Room mode is frozen while host transfer is pending.',
       );
     }
-    if (room.taskState === 'paused') {
-      throw new ControlCoreError('ROOM_PAUSED', 'Room is paused; owner recovery is required.');
+    if (room.taskState === 'paused' || room.taskState === 'unknown') {
+      throw new ControlCoreError('ROOM_PAUSED', 'Room is paused or in unknown state; owner recovery is required.');
     }
     if (room.pendingStopId !== null || !room.stopAckReceived || !room.reobservedAfterStop) {
       throw new ControlCoreError('WAITING_FOR_STOP_ACK', 'Cannot switch mode while stop.ack barrier is active.');
@@ -1506,8 +1520,8 @@ export class ControlCoreEngine extends EventEmitter {
         'Another host transfer is already pending.',
       );
     }
-    if (room.taskState === 'paused') {
-      throw new ControlCoreError('ROOM_PAUSED', 'Cannot request host transfer while room is paused.');
+    if (room.taskState === 'paused' || room.taskState === 'unknown') {
+      throw new ControlCoreError('ROOM_PAUSED', 'Cannot request host transfer while room is paused or unknown.');
     }
 
     const target = this.assertActiveMember(room, toMemberId, 'host.transfer.request');
@@ -1968,8 +1982,8 @@ export class ControlCoreEngine extends EventEmitter {
       );
     }
 
-    if (room.taskState === 'paused') {
-      throw new ControlCoreError('ROOM_PAUSED', 'Room is paused; owner recovery required before granting control.');
+    if (room.taskState === 'paused' || room.taskState === 'unknown') {
+      throw new ControlCoreError('ROOM_PAUSED', 'Room is paused or in unknown state; owner recovery required before granting control.');
     }
 
     if (room.pendingStopId !== null || !room.stopAckReceived || !room.reobservedAfterStop) {
@@ -2172,6 +2186,21 @@ export class ControlCoreEngine extends EventEmitter {
         },
         createdAt: nowIso,
       });
+    });
+
+    this.emitControl(room.roomId, {
+      type: 'stop.ack',
+      roomSessionId: room.roomSessionId,
+      stopId: ack.stopId,
+      epoch: room.epoch,
+      by: ack.by,
+      lastStep: ack.lastStep,
+      inFlight: ack.inFlight,
+      state: 'paused',
+      staysPaused,
+      blockedAtMs: ack.blockedAtMs,
+      localBlockLatencyMs: ack.localBlockLatencyMs,
+      browserAlive: ack.browserAlive,
     });
 
     if (observeRequest) {
@@ -2387,8 +2416,8 @@ export class ControlCoreEngine extends EventEmitter {
       );
     }
 
-    if (room.taskState === 'paused') {
-      throw new ControlCoreError('ROOM_PAUSED', 'Cannot approve proposals while room is paused.');
+    if (room.taskState === 'paused' || room.taskState === 'unknown') {
+      throw new ControlCoreError('ROOM_PAUSED', 'Cannot approve proposals while room is paused or unknown.');
     }
     if (room.pendingStopId !== null || !room.stopAckReceived || !room.reobservedAfterStop) {
       throw new ControlCoreError('WAITING_FOR_STOP_ACK', 'Cannot approve proposals before stop.ack barrier clears.');
@@ -2492,8 +2521,13 @@ export class ControlCoreEngine extends EventEmitter {
     if (room.mode === 'host_transfer_pending') {
       reject('HOST_TRANSFER_PENDING_FROZEN', 'Cannot execute proposals while host transfer is pending.');
     }
-    if (room.taskState === 'paused' || room.taskState === 'stopping' || room.pendingStopId !== null) {
-      reject('ROOM_STOPPED_OR_PAUSED', 'Cannot execute proposals while room is stopping or paused.');
+    if (
+      room.taskState === 'paused' ||
+      room.taskState === 'stopping' ||
+      room.taskState === 'unknown' ||
+      room.pendingStopId !== null
+    ) {
+      reject('ROOM_STOPPED_OR_PAUSED', 'Cannot execute proposals while room is stopping, paused, or unknown.');
     }
     if (proposal.status === 'invalidated') {
       reject('PROPOSAL_INVALIDATED', `Proposal "${proposal.proposalId}" was invalidated (${proposal.invalidatedReason}).`);
@@ -2611,9 +2645,12 @@ export class ControlCoreEngine extends EventEmitter {
       return drop('STOP_ACK_BARRIER_ACTIVE');
     }
 
-    // 5. Room paused check
+    // 5. Room paused or unknown-awaiting-inspection check
     if (room.taskState === 'paused') {
       return drop('ROOM_PAUSED');
+    }
+    if (room.taskState === 'unknown') {
+      return drop('ROOM_UNKNOWN_PAUSED');
     }
 
     // 6. Directed mode check
@@ -2823,6 +2860,13 @@ export class ControlCoreEngine extends EventEmitter {
         outcome: 'ok',
         createdAt: nowIso,
       });
+    });
+
+    this.emitControl(room.roomId, {
+      type: 'owner.resumed',
+      roomSessionId: room.roomSessionId,
+      epoch: nextEpoch,
+      byOwner: params.actorMemberId,
     });
 
     return { epoch: nextEpoch, snapshot: this.getRoomSnapshot(room.roomId) };
@@ -3246,6 +3290,23 @@ export class ControlCoreEngine extends EventEmitter {
   // ==========================================================================
   // 11. Read Models & Cleanup
   // ==========================================================================
+
+  recordPipelineAudit(entry: {
+    eventType: string;
+    roomId: string;
+    roomSessionId: string;
+    epoch: number;
+    actorId?: string | null;
+    targetId?: string | null;
+    outcome: 'ok' | 'rejected' | 'dropped' | 'system';
+    reason?: string | null;
+    detail?: Record<string, unknown>;
+  }): AuditEventRecord {
+    return this.store.recordAudit({
+      ...entry,
+      createdAt: this.nowIso(),
+    });
+  }
 
   getRoomSnapshot(roomId: string): RoomSnapshot {
     const room = this.requireRoom(roomId);

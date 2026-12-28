@@ -2,8 +2,9 @@
   "files": [],
   "references": [
     { "path": "./apps/demo-app" },
-    { "path": "./packages/control-core" },
     { "path": "./packages/executors/playwright-mcp" },
+    { "path": "./packages/model-gateway" },
+    { "path": "./packages/control-core" },
     { "path": "./packages/host-daemon" },
     { "path": "./scripts" }
   ]

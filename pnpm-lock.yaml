@@ -20,6 +20,9 @@ importers:
       '@openfob/host-daemon':
         specifier: workspace:*
         version: link:packages/host-daemon
+      '@openfob/model-gateway':
+        specifier: workspace:*
+        version: link:packages/model-gateway
       '@types/node':
         specifier: ^22.15.0
         version: 22.20.8
@@ -31,6 +34,9 @@ importers:
 
   packages/control-core:
     dependencies:
+      '@openfob/model-gateway':
+        specifier: workspace:*
+        version: link:../model-gateway
       livekit-server-sdk:
         specifier: ^2.15.0
         version: 2.21.0
@@ -50,13 +56,25 @@ importers:
 
   packages/host-daemon:
     dependencies:
+      '@openfob/control-core':
+        specifier: workspace:*
+        version: link:../control-core
       '@openfob/executor-playwright-mcp':
         specifier: workspace:*
         version: link:../executors/playwright-mcp
+      '@openfob/model-gateway':
+        specifier: workspace:*
+        version: link:../model-gateway
     devDependencies:
       '@openfob/demo-app':
         specifier: workspace:*
         version: link:../../apps/demo-app
+
+  packages/model-gateway:
+    dependencies:
+      '@openfob/executor-playwright-mcp':
+        specifier: workspace:*
+        version: link:../executors/playwright-mcp
 
 packages:
 
