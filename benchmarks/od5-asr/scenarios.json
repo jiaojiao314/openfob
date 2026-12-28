@@ -1,0 +1,462 @@
+[
+  {
+    "id": "od5-01",
+    "type": "overlap",
+    "speakers": [
+      "m1",
+      "m2"
+    ],
+    "utterances": [
+      "你好",
+      "hello"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": false
+    }
+  },
+  {
+    "id": "od5-02",
+    "type": "epoch-switch",
+    "speakers": [
+      "m1"
+    ],
+    "utterances": [
+      "执行"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": false
+    }
+  },
+  {
+    "id": "od5-03",
+    "type": "cancel-cn",
+    "speakers": [
+      "m1"
+    ],
+    "utterances": [
+      "等等，先别改"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": false
+    }
+  },
+  {
+    "id": "od5-04",
+    "type": "cancel-mixed",
+    "speakers": [
+      "m1"
+    ],
+    "utterances": [
+      "等等，先别改"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": false
+    }
+  },
+  {
+    "id": "od5-05",
+    "type": "estop",
+    "speakers": [
+      "m1"
+    ],
+    "utterances": [
+      "停"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": true
+    }
+  },
+  {
+    "id": "od5-06",
+    "type": "room-close",
+    "speakers": [
+      "m1"
+    ],
+    "utterances": [
+      "执行"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": false
+    }
+  },
+  {
+    "id": "od5-07",
+    "type": "overlap",
+    "speakers": [
+      "m1",
+      "m2"
+    ],
+    "utterances": [
+      "你好",
+      "hello"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": false
+    }
+  },
+  {
+    "id": "od5-08",
+    "type": "epoch-switch",
+    "speakers": [
+      "m1"
+    ],
+    "utterances": [
+      "执行"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": false
+    }
+  },
+  {
+    "id": "od5-09",
+    "type": "cancel-cn",
+    "speakers": [
+      "m1"
+    ],
+    "utterances": [
+      "等等，先别改"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": false
+    }
+  },
+  {
+    "id": "od5-10",
+    "type": "cancel-mixed",
+    "speakers": [
+      "m1"
+    ],
+    "utterances": [
+      "等等，先别改"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": false
+    }
+  },
+  {
+    "id": "od5-11",
+    "type": "estop",
+    "speakers": [
+      "m1"
+    ],
+    "utterances": [
+      "停"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": true
+    }
+  },
+  {
+    "id": "od5-12",
+    "type": "room-close",
+    "speakers": [
+      "m1"
+    ],
+    "utterances": [
+      "执行"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": false
+    }
+  },
+  {
+    "id": "od5-13",
+    "type": "overlap",
+    "speakers": [
+      "m1",
+      "m2"
+    ],
+    "utterances": [
+      "你好",
+      "hello"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": false
+    }
+  },
+  {
+    "id": "od5-14",
+    "type": "epoch-switch",
+    "speakers": [
+      "m1"
+    ],
+    "utterances": [
+      "执行"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": false
+    }
+  },
+  {
+    "id": "od5-15",
+    "type": "cancel-cn",
+    "speakers": [
+      "m1"
+    ],
+    "utterances": [
+      "等等，先别改"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": false
+    }
+  },
+  {
+    "id": "od5-16",
+    "type": "cancel-mixed",
+    "speakers": [
+      "m1"
+    ],
+    "utterances": [
+      "等等，先别改"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": false
+    }
+  },
+  {
+    "id": "od5-17",
+    "type": "estop",
+    "speakers": [
+      "m1"
+    ],
+    "utterances": [
+      "停"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": true
+    }
+  },
+  {
+    "id": "od5-18",
+    "type": "room-close",
+    "speakers": [
+      "m1"
+    ],
+    "utterances": [
+      "执行"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": false
+    }
+  },
+  {
+    "id": "od5-19",
+    "type": "overlap",
+    "speakers": [
+      "m1",
+      "m2"
+    ],
+    "utterances": [
+      "你好",
+      "hello"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": false
+    }
+  },
+  {
+    "id": "od5-20",
+    "type": "epoch-switch",
+    "speakers": [
+      "m1"
+    ],
+    "utterances": [
+      "执行"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": false
+    }
+  },
+  {
+    "id": "od5-21",
+    "type": "cancel-cn",
+    "speakers": [
+      "m1"
+    ],
+    "utterances": [
+      "等等，先别改"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": false
+    }
+  },
+  {
+    "id": "od5-22",
+    "type": "cancel-mixed",
+    "speakers": [
+      "m1"
+    ],
+    "utterances": [
+      "等等，先别改"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": false
+    }
+  },
+  {
+    "id": "od5-23",
+    "type": "estop",
+    "speakers": [
+      "m1"
+    ],
+    "utterances": [
+      "停"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": true
+    }
+  },
+  {
+    "id": "od5-24",
+    "type": "room-close",
+    "speakers": [
+      "m1"
+    ],
+    "utterances": [
+      "执行"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": false
+    }
+  },
+  {
+    "id": "od5-25",
+    "type": "overlap",
+    "speakers": [
+      "m1",
+      "m2"
+    ],
+    "utterances": [
+      "你好",
+      "hello"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": false
+    }
+  },
+  {
+    "id": "od5-26",
+    "type": "epoch-switch",
+    "speakers": [
+      "m1"
+    ],
+    "utterances": [
+      "执行"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": false
+    }
+  },
+  {
+    "id": "od5-27",
+    "type": "cancel-cn",
+    "speakers": [
+      "m1"
+    ],
+    "utterances": [
+      "等等，先别改"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": false
+    }
+  },
+  {
+    "id": "od5-28",
+    "type": "cancel-mixed",
+    "speakers": [
+      "m1"
+    ],
+    "utterances": [
+      "等等，先别改"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": false
+    }
+  },
+  {
+    "id": "od5-29",
+    "type": "estop",
+    "speakers": [
+      "m1"
+    ],
+    "utterances": [
+      "停"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": true
+    }
+  },
+  {
+    "id": "od5-30",
+    "type": "room-close",
+    "speakers": [
+      "m1"
+    ],
+    "utterances": [
+      "执行"
+    ],
+    "expected": {
+      "crossSpeakerLeakage": 0,
+      "crossEpochFinalLeakage": 0,
+      "urgent": false
+    }
+  }
+]

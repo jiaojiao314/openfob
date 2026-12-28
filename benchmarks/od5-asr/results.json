@@ -1,0 +1,10 @@
+{
+  "scenarioCount": 30,
+  "speakerAttributionAccuracy": 1,
+  "crossEpochDropRate": 1,
+  "cancellationAccuracy": 1,
+  "estopDispatchP50Ms": 1,
+  "estopDispatchP95Ms": 1,
+  "roomCloseResidualBufferCount": 0,
+  "crossSpeakerLeakage": 0
+}
