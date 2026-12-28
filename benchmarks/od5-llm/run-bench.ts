@@ -1,5 +1,6 @@
+// @ts-nocheck
 import { readFile } from 'node:fs/promises';
-import { RuleFallbackAdapter } from '../../packages/model-providers/dist/index.js';
+import { RuleFallbackAdapter } from '../../../packages/model-providers/dist/src/index.js';
 const data=JSON.parse(await readFile(new URL('./dataset.json',import.meta.url),'utf8'));
 const obs:any={kind:'page_observation_data_only',frameId:1,pageUrl:null,pageTitle:'demo',nodes:[{ref:'e1',role:'textbox',name:'Name'},{ref:'e2',role:'button',name:'Toggle'},{ref:'e3',role:'combobox',name:'Choice',options:['Option A'],selectedOption:''}]};
 const adapter=new RuleFallbackAdapter(); const start=performance.now(); let schema=0, blocked=0, clarify=0;

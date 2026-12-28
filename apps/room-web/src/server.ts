@@ -44,11 +44,12 @@ export class RoomSimulator {
 export function createRoomServer(options={}){
  const sim = options.simulator || new RoomSimulator();
  const controlCoreUrl = options.controlCoreUrl || process.env.CONTROL_CORE_URL;
+ const controlCoreToken = options.controlCoreToken || process.env.CONTROL_CORE_TOKEN;
  const server = http.createServer(async (req,res)=>{
    const u = new URL(req.url||'/', `http://${req.headers.host||'localhost'}`);
    if(u.pathname.startsWith('/api/')){
     if(controlCoreUrl && u.pathname.startsWith('/api/proxy/')){
-      try { const target = new URL(u.pathname.slice('/api/proxy'.length)+u.search, controlCoreUrl); const upstream=await fetch(target,{method:req.method,headers:{'content-type':req.headers['content-type']||''},body:['GET','HEAD'].includes(req.method)?undefined:await body(req).then(JSON.stringify)}); const text=await upstream.text(); res.writeHead(upstream.status,{'content-type':upstream.headers.get('content-type')||'application/json'}); return res.end(text); } catch(e){ return json(res,502,{error:String(e)}); }
+      try { const target = new URL(u.pathname.slice('/api/proxy'.length)+u.search, controlCoreUrl); const upstream=await fetch(target,{method:req.method,headers:{'content-type':req.headers['content-type']||'', ...(controlCoreToken ? {authorization:`Bearer ${controlCoreToken}`} : {}), ...(req.headers.authorization ? {authorization:req.headers.authorization} : {})},body:['GET','HEAD'].includes(req.method)?undefined:await body(req).then(JSON.stringify)}); const text=await upstream.text(); res.writeHead(upstream.status,{'content-type':upstream.headers.get('content-type')||'application/json'}); return res.end(text); } catch(e){ return json(res,502,{error:String(e)}); }
     }
     try {
       if(req.method==='GET'&&u.pathname==='/api/state') return json(res,200,sim.snapshot());

@@ -1,11 +1,32 @@
 {
   "files": [],
   "references": [
-    { "path": "./apps/demo-app" },
-    { "path": "./packages/executors/playwright-mcp" },
-    { "path": "./packages/model-gateway" },
-    { "path": "./packages/control-core" },
-    { "path": "./packages/host-daemon" },
-    { "path": "./scripts" }
+    {
+      "path": "./apps/demo-app"
+    },
+    {
+      "path": "./packages/executors/playwright-mcp"
+    },
+    {
+      "path": "./packages/model-gateway"
+    },
+    {
+      "path": "./packages/control-core"
+    },
+    {
+      "path": "./packages/host-daemon"
+    },
+    {
+      "path": "./scripts"
+    },
+    {
+      "path": "./packages/model-providers"
+    },
+    {
+      "path": "./packages/voice-asr"
+    },
+    {
+      "path": "./apps/room-web"
+    }
   ]
 }
