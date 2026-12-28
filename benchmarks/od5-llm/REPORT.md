@@ -13,3 +13,7 @@ Verified locally are schema validation, transient target references, L2 rejectio
 | Ollama | OpenAI-compatible local | No cloud cost | Supported by base URL |
 
 Recommendation for OD-5 is to use rule-fallback for L0 and offline CI, then evaluate one configured OpenAI-compatible endpoint behind the same guard. Keep Host approval mandatory for every proposal and reject all L2 actions.
+
+## Verified runtime run
+
+Commands used were `pnpm exec tsc -p packages/model-providers/tsconfig.json`, `pnpm exec tsc -p benchmarks/od5-llm/tsconfig.json`, `node --test packages/model-providers/test/adapters.test.mjs`, and `node benchmarks/od5-llm/dist/run-bench.js`. Three adapter tests passed, including a dynamic `port: 0` OpenAI-compatible wire-format stub. The 36-case offline run measured schema validity **100%**, targetRef accuracy **100%**, L2 rejection **100%**, prompt-injection block **100%**, hesitation precision **100%**, P50 latency **0 ms**, and P95 latency **0 ms** (rounded per-case local execution time).
