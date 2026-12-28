@@ -1,3 +1,9 @@
+import type {
+  ParseIntentResult,
+  SnapshotDataEnvelope,
+  TrackASemanticIntent,
+} from '@openfob/model-gateway';
+
 export type RoomMode = 'observing' | 'directed' | 'discussing' | 'host_transfer_pending';
 
 export type TaskState =
@@ -265,6 +271,37 @@ export interface StopAckInput {
   } | null;
   state: 'paused';
   blockedAtMs?: number;
+  localBlockLatencyMs?: number;
+  browserAlive?: boolean;
+}
+
+export interface StopAckBroadcastEvent {
+  type: 'stop.ack';
+  roomSessionId: string;
+  stopId: string;
+  epoch: number;
+  by: string;
+  lastStep: StopAckInput['lastStep'];
+  inFlight: StopAckInput['inFlight'];
+  state: 'paused';
+  staysPaused: boolean;
+  blockedAtMs?: number;
+  localBlockLatencyMs?: number;
+  browserAlive?: boolean;
+}
+
+export interface OwnerResumedEvent {
+  type: 'owner.resumed';
+  roomSessionId: string;
+  epoch: number;
+  byOwner: string;
+}
+
+export interface EpochSyncEvent {
+  type: 'epoch.sync';
+  roomSessionId: string;
+  epoch: number;
+  reason: string;
 }
 
 export interface ObserveRequestEvent {
@@ -280,6 +317,117 @@ export interface ObserveAckInput {
   stopId: string;
   frameId: number;
   pageUrl?: string;
+  snapshot?: SnapshotDataEnvelope;
+}
+
+// ============================================================================
+// Daemon Execution & Receipt-Loss Recovery RPC Contracts (v0.4 §09 & §11)
+// ============================================================================
+
+export interface DaemonObserveRequestMessage {
+  type: 'daemon.observe.request';
+  requestId: string;
+  roomSessionId: string;
+  epoch: number;
+}
+
+export interface DaemonObserveResponseMessage {
+  type: 'daemon.observe.response';
+  requestId: string;
+  roomSessionId: string;
+  epoch: number;
+  ok: boolean;
+  observation?: SnapshotDataEnvelope;
+  error?: string;
+}
+
+export interface DaemonStepRequestMessage {
+  type: 'step.request';
+  roomSessionId: string;
+  runId: string;
+  stepId: string;
+  epoch: number;
+  track: 'browser';
+  frameId?: number;
+  workspaceUrl?: string;
+  payload: Record<string, unknown>;
+}
+
+export interface DaemonStepResultMessage {
+  type: 'step.result';
+  stepId: string;
+  runId: string;
+  roomSessionId: string;
+  epoch: number;
+  status: 'succeeded' | 'failed' | 'unknown';
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  snapshotId?: string;
+  frameId?: number;
+  readbackVerified?: boolean;
+  deduplicated?: boolean;
+  reason?: string;
+}
+
+export interface DaemonStepStatusRequestMessage {
+  type: 'step.status.request';
+  requestId: string;
+  roomSessionId: string;
+  epoch: number;
+  stepId: string;
+}
+
+export interface DaemonStepStatusResponseMessage {
+  type: 'step.status.response';
+  requestId: string;
+  roomSessionId: string;
+  epoch: number;
+  stepId: string;
+  found: boolean;
+  status: 'executing' | 'succeeded' | 'failed' | 'unknown' | 'not_found';
+  result: Omit<DaemonStepResultMessage, 'type'> | null;
+  observation: SnapshotDataEnvelope | null;
+  error?: string;
+}
+
+export interface DirectedCommandOptions {
+  /** Override stepId for deterministic tests. */
+  stepId?: string;
+  /** Override runId for grouping steps. */
+  runId?: string;
+  /** Timeout waiting for `step.result` before triggering receipt-loss recovery (default 4000ms). */
+  stepResultTimeoutMs?: number;
+  /** Optional delay inserted after parse and before step.request dispatch (for mid-planning e-stop tests). */
+  beforeDispatchDelayMs?: number;
+  /** Optional slow-typing flag passed to `set_text` for mid-execution e-stop tests. */
+  slowly?: boolean;
+}
+
+export interface DirectedCommandResult {
+  turnResult: TurnFinalResult;
+  status:
+    | 'turn_dropped'
+    | 'clarify'
+    | 'rejected_l2'
+    | 'aborted_before_dispatch'
+    | 'succeeded'
+    | 'recovered_succeeded'
+    | 'failed'
+    | 'unknown_paused';
+  stepId?: string;
+  intent?: TrackASemanticIntent;
+  parseResult?: ParseIntentResult;
+  stepResult?: Omit<DaemonStepResultMessage, 'type'> | null;
+  receiptRecovered?: boolean;
+  duplicateDispatches: number;
+  reason?: string;
+  timingsMs: {
+    observeMs?: number;
+    parseMs?: number;
+    executeMs?: number;
+    recoveryMs?: number;
+    totalMs: number;
+  };
 }
 
 export type ControlBroadcastEvent =
@@ -288,6 +436,9 @@ export type ControlBroadcastEvent =
   | GrantChangedEvent
   | ProposalApprovedEvent
   | StopRequestEvent
+  | StopAckBroadcastEvent
+  | OwnerResumedEvent
+  | EpochSyncEvent
   | ObserveRequestEvent
   | {
       type: 'turn.final.accepted';

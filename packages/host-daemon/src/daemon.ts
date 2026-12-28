@@ -149,13 +149,54 @@ export class HostDaemon {
   /**
    * Starts a brand-new roomSessionId (e.g., after control server restart), preserving old session logs.
    */
-  bindNewSession(roomSessionId: string, initialEpoch = 1): SessionRecord {
-    const session = this.store.ensureSession(roomSessionId, initialEpoch, 'active');
+  bindNewSession(
+    roomSessionId: string,
+    initialEpoch = 1,
+    state: DaemonGateState = 'active',
+  ): SessionRecord {
+    const existing = this.store.getSession(roomSessionId);
+    const session = existing
+      ? this.store.setSessionEpoch(roomSessionId, Math.max(existing.epoch, initialEpoch), state)
+      : this.store.ensureSession(roomSessionId, initialEpoch, state);
     this.activeSessionId = session.roomSessionId;
     this.gateEpoch = session.epoch;
     this.gateState = session.state;
     this.store.recordAudit('session.bound', roomSessionId, session.epoch, { state: session.state });
     return session;
+  }
+
+  /**
+   * Receipt-loss recovery helper (v0.4 §09 & §11):
+   * Reads the persisted WAL step entry by `stepId` and captures a fresh read-only DOM observation
+   * without ever re-dispatching the original input action.
+   */
+  async queryStepStatusWithObserve(stepId: string): Promise<{
+    found: boolean;
+    status: 'executing' | 'succeeded' | 'failed' | 'unknown' | 'not_found';
+    result: StepResult | null;
+    observation: TrackAObservation | null;
+  }> {
+    const row = this.store.getStep(stepId);
+    let observation: TrackAObservation | null = null;
+    try {
+      observation = await this.observe();
+    } catch {
+      observation = null;
+    }
+    if (!row) {
+      return {
+        found: false,
+        status: 'not_found',
+        result: null,
+        observation,
+      };
+    }
+    return {
+      found: true,
+      status: row.status,
+      result: row.result,
+      observation,
+    };
   }
 
   async observe(): Promise<TrackAObservation> {
@@ -427,7 +468,11 @@ export class HostDaemon {
    * Advances epoch, marks daemon active, restarts playwright-mcp attached to the SAME live Chromium CDP endpoint,
    * and captures a fresh observation snapshot.
    */
-  async ownerResume(roomSessionId: string, ownerId: string): Promise<{ session: SessionRecord; observation: TrackAObservation }> {
+  async ownerResume(
+    roomSessionId: string,
+    ownerId: string,
+    targetEpoch?: number,
+  ): Promise<{ session: SessionRecord; observation: TrackAObservation }> {
     if (roomSessionId !== this.activeSessionId) {
       throw new Error(`ROOM_SESSION_MISMATCH: expected "${this.activeSessionId}", got "${roomSessionId}".`);
     }
@@ -435,7 +480,8 @@ export class HostDaemon {
       throw new Error('BROWSER_NOT_ALIVE: persistent browser host is no longer running.');
     }
 
-    const nextEpoch = this.gateEpoch + 1;
+    const nextEpoch =
+      targetEpoch !== undefined ? Math.max(this.gateEpoch, targetEpoch) : this.gateEpoch + 1;
     const session = this.store.setSessionEpoch(this.activeSessionId, nextEpoch, 'active');
     this.gateEpoch = session.epoch;
     this.gateState = 'active';

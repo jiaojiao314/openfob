@@ -9,6 +9,7 @@
     { "path": "../apps/demo-app" },
     { "path": "../packages/control-core" },
     { "path": "../packages/executors/playwright-mcp" },
-    { "path": "../packages/host-daemon" }
+    { "path": "../packages/host-daemon" },
+    { "path": "../packages/model-gateway" }
   ]
 }

@@ -6,7 +6,9 @@
   },
   "include": ["src/**/*.ts", "test/**/*.ts"],
   "references": [
+    { "path": "../control-core" },
     { "path": "../executors/playwright-mcp" },
+    { "path": "../model-gateway" },
     { "path": "../../apps/demo-app" }
   ]
 }

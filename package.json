@@ -2,7 +2,7 @@
   "name": "openfob",
   "version": "0.1.0-sprint0a",
   "private": true,
-  "description": "Multi-user voice collaboration for controlled computer use (Sprint 0A D3 baseline)",
+  "description": "Multi-user voice collaboration for controlled computer use (Sprint 0A D4 E2E & fault injection)",
   "license": "Apache-2.0",
   "type": "module",
   "engines": {
@@ -16,11 +16,13 @@
   ],
   "scripts": {
     "build": "tsc -b",
-    "clean": "rm -rf packages/control-core/dist packages/host-daemon/dist packages/executors/playwright-mcp/dist apps/demo-app/dist scripts/dist tsconfig.tsbuildinfo",
-    "test": "npm run build && node --no-warnings=ExperimentalWarning --test packages/control-core/dist/test/*.test.js packages/host-daemon/dist/test/*.test.js packages/executors/playwright-mcp/dist/test/*.test.js apps/demo-app/dist/test/*.test.js",
+    "clean": "rm -rf packages/control-core/dist packages/model-gateway/dist packages/host-daemon/dist packages/executors/playwright-mcp/dist apps/demo-app/dist scripts/dist tsconfig.tsbuildinfo",
+    "test": "npm run build && node --no-warnings=ExperimentalWarning --test packages/model-gateway/dist/test/*.test.js packages/control-core/dist/test/*.test.js packages/host-daemon/dist/test/*.test.js packages/executors/playwright-mcp/dist/test/*.test.js apps/demo-app/dist/test/*.test.js",
     "inspect:od2": "npm run build && node --no-warnings=ExperimentalWarning scripts/dist/inspect-playwright-mcp.js",
     "bench:d2": "npm run build && node --no-warnings=ExperimentalWarning scripts/dist/bench-d2.js",
     "sim:d3": "npm run build && node --no-warnings=ExperimentalWarning scripts/dist/sim-d3-room.js",
+    "bench:d4": "npm run build && node --no-warnings=ExperimentalWarning scripts/dist/bench-d4-faults.js",
+    "demo:d4": "npm run build && node --no-warnings=ExperimentalWarning scripts/dist/demo-d4-scenarios.js",
     "demo": "npm run build && node apps/demo-app/dist/src/cli.js"
   },
   "devDependencies": {
@@ -28,6 +30,7 @@
     "@openfob/demo-app": "workspace:*",
     "@openfob/executor-playwright-mcp": "workspace:*",
     "@openfob/host-daemon": "workspace:*",
+    "@openfob/model-gateway": "workspace:*",
     "@types/node": "^22.15.0",
     "typescript": "^5.8.3"
   }
