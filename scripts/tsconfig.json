@@ -1,0 +1,13 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "./dist"
+  },
+  "include": ["./*.ts"],
+  "references": [
+    { "path": "../apps/demo-app" },
+    { "path": "../packages/executors/playwright-mcp" },
+    { "path": "../packages/host-daemon" }
+  ]
+}

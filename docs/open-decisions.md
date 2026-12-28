@@ -8,8 +8,8 @@
 
 | 编号 | 待决项 | 决定时点 | 判定依据 | 当前状态 |
 | --- | --- | --- | --- | --- |
-| [OD-1](#od-1) | 复用 AirLink 插件还是独立实现小房间 | Sprint 0A D1 | `room.ts` 扩展点能否承载准入、主持权与 `epoch` 而不改核心调度 | 待决 |
-| [OD-2](#od-2) | `playwright-mcp` 固定提交哈希与滚动工具名称 | Sprint 0A D2 | 实地拉取最新稳定版，核对工具清单与 LICENSE | 待决 |
+| [OD-1](#od-1) | 复用 AirLink 插件还是独立实现小房间 | Sprint 0A D1 | `room.ts` 扩展点能否承载准入、主持权与 `epoch` 而不改核心调度 | 已定案 |
+| [OD-2](#od-2) | `playwright-mcp` 固定提交哈希与滚动工具名称 | Sprint 0A D2 | 实地拉取最新稳定版，核对工具清单与 LICENSE | 已定案 |
 | [OD-3](#od-3) | 本机配对交互（6 位配对码 vs 本地回调）与参会者登录方式 | Sprint 0A D3 | 兼顾 10 分钟内跑通体验与防未准入越权 | 待决 |
 | [OD-4](#od-4) | 桌面中文输入方案（`open-skydive` 原生 vs Accessibility API / 受控剪贴板） | Sprint 0B D6–D7 | 20 次中英混排输入成功率 ≥ 19/20 且原剪贴板 0 泄露 | 待决 |
 | [OD-5](#od-5) | 上线 ASR、意图模型与桌面视觉模型供应商 | Sprint 0B D8–D9 | 离线回放集与在线沙箱双基准对比结果 + 数据出境合规评估 | 待决 |
@@ -22,7 +22,7 @@
 
 ## OD-1：复用 AirLink 插件还是独立实现小房间
 
-- **当前状态**：待决
+- **当前状态**：已定案
 - **决定时点**：Sprint 0A D1
 - **关联章节**：[architecture-v0.4.md](./architecture-v0.4.md) §01、§02、§04、§10、§14
 - **背景与候选项**：
@@ -31,10 +31,10 @@
 - **判定依据**：
   - 完整 1 天在独立环境装跑 AirLink，沿 `packages/voice/src/room.ts` 的 `heard`、`route`、`work` 与桌面调用做全链路追踪；
   - 核实扩展点能否承载准入、主持权与 `(roomSessionId, epoch)` 而不改动核心调度，且无旁路工具可绕过授权检查。
-- **结论记录（待填写）**：
-  - **最终决策**：_待 Sprint 0A D1 填写_
-  - **决策日期**：_YYYY-MM-DD_
-  - **实验依据 / 链接**：_待补充_
+- **结论记录**：
+  - **最终决策**：**采用方案 B（独立实现轻量 LiveKit 小房间 + 自研 `control-core` 与 `Host Daemon`）**，放弃复用或分叉 AirLink；M1 后端与控权核心统一采用 **TypeScript / Node 22** 单栈，Sprint 0B / M2 桌面执行器与离线评测按协议边界接入 Python 侧车。AirLink 仅保留作 M1 完成后的外部对照组。
+  - **决策日期**：2026-12-28
+  - **实验依据 / 链接**：[Sprint 0A D1 决策报告：AirLink 源码审查与 OD-1 选型](./sprint-0a/d1-airlink-od1.md)（审查提交 `89853c811988136278d32f1b00b94d9b0ba5060f`，查实无插件架构、`voice.stop()` 不停在途动作、存在 6 条授权旁路及 Linux Docker 强依赖）
 
 ---
 
@@ -42,7 +42,7 @@
 
 ## OD-2：`playwright-mcp` 固定提交哈希与滚动工具名称
 
-- **当前状态**：待决
+- **当前状态**：已定案
 - **决定时点**：Sprint 0A D2
 - **关联章节**：[architecture-v0.4.md](./architecture-v0.4.md) §03、§14、附录 B [36]
 - **背景与候选项**：
@@ -51,10 +51,13 @@
 - **判定依据**：
   - 实地拉取 `microsoft/playwright-mcp` 最新稳定版；
   - 核对完整工具清单（特别是滚动工具名称与可用参数）、依赖项及 `LICENSE` / `NOTICE` 文件。
-- **结论记录（待填写）**：
-  - **最终决策**：_待 Sprint 0A D2 填写（记录固定版本号 / Commit SHA 与白名单工具清单）_
-  - **决策日期**：_YYYY-MM-DD_
-  - **实验依据 / 链接**：_待补充_
+- **结论记录**：
+  - **最终决策**：
+    - **锁定版本与上游提交**：npm `@playwright/mcp@0.0.88`（GitHub Tag `v0.0.88`，发布时间 `2026-12-17T23:28:40Z`），上游提交哈希 **`8725bb0ab6791d126c60561ba9c78b2782fe7779`**，许可协议核验为 **`Apache-2.0`**（包内与上游均含完整 `LICENSE`，无额外 `NOTICE` 文件；直接依赖 `playwright@1.67.0-alpha-2026-12-17` 与 `playwright-core@1.67.0-alpha-2026-12-17`，同为 Apache-2.0）。
+    - **滚动工具核验结论**：默认模式暴露的 25 个工具中**不含**独立滚动工具；启用 `--caps vision` 后新增 6 个鼠标工具，其中包含无脚本滚动工具 **`browser_mouse_wheel`**（参数 `{ deltaX: number, deltaY: number }`）。为避免放开 `--caps vision` 同组暴露的 5 个坐标鼠标工具（`browser_mouse_move_xy` / `browser_mouse_click_xy` / `browser_mouse_drag_xy` / `browser_mouse_down` / `browser_mouse_up`），`packages/executors/playwright-mcp` 启动子进程时固定传入 `--no-webmcp --block-service-workers --caps vision --cdp-endpoint <url>`，并在适配器入口实施强白名单封禁。
+    - **轨道 A 最终白名单（5 原语）**：`browser_snapshot`（禁止 `filename` 落盘）、`browser_type`（强制 `submit: false` 且 `target` 必须为 `^e\d+$` 瞬态引用）、`browser_select_option`、`browser_click`（仅允许非提交/非跳转交互控件，禁止 `link` 与提交/发布/删除类按钮及新标签修饰键）、`browser_mouse_wheel`。显式阻断 `browser_evaluate`、`browser_run_code_unsafe`、`browser_file_upload`、`browser_drop`、`browser_tabs`、`browser_navigate` 等所有非白名单工具。
+  - **决策日期**：2026-12-28
+  - **实验依据 / 链接**：[Sprint 0A D2 实测报告：OD-2 核验、轨道 A 封装与进程外急停基准](./sprint-0a/d2-track-a-estop.md)（含完整 31 工具核验表与 `pnpm inspect:od2` 可复现脚本）
 
 ---
 
