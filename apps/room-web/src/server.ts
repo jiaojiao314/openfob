@@ -20,6 +20,7 @@ type RoomOptions = {
   allowHostOrigin?: boolean;
   tlsRejectUnauthorized?: boolean;
   simulator?: RoomSimulator;
+  liveRoom?: { roomId: string; roomSessionId: string; inviteToken: string; pairingCode?: string; demoAppUrl?: string; ownerToken?: string };
 };
 
 function now(): string { return new Date().toISOString(); }
@@ -73,6 +74,27 @@ export function createRoomServer(options: RoomOptions = {}) {
   let boundPort = options.port ?? (process.env.PORT ? Number(process.env.PORT) : 14100);
   const server = http.createServer(async (req,res) => {
     const u = new URL(req.url||'/',`http://${req.headers.host||'localhost'}`);
+    if (u.pathname === '/api/config' && req.method === 'GET') {
+      return json(res, 200, controlCoreUrl ? { mode: 'live', roomId: options.liveRoom?.roomId ?? null, roomSessionId: options.liveRoom?.roomSessionId ?? null, inviteToken: options.liveRoom?.inviteToken ?? null, pairingCode: options.liveRoom?.pairingCode ?? null, hasDemoRollback: Boolean(options.liveRoom?.demoAppUrl) } : { mode: 'demo' });
+    }
+    if (u.pathname === '/api/demo/rollback' && req.method === 'POST' && controlCoreUrl && options.liveRoom?.demoAppUrl && options.liveRoom.roomId) {
+      const bearer = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7).trim() : '';
+      if (!bearer) return json(res, 401, { error: 'Authorization Bearer token required' });
+      try {
+        const roomResponse = await fetch(`${controlCoreUrl}/api/rooms/${encodeURIComponent(options.liveRoom.roomId)}`, { headers: { authorization: `Bearer ${bearer}` } });
+        const room = await roomResponse.json() as { ownerMemberId?: string; me?: { memberId?: string }; members?: Array<{ memberId: string; role?: string }> };
+        if (!roomResponse.ok) return json(res, roomResponse.status === 401 ? 401 : 403, room);
+        if (options.liveRoom.ownerToken && bearer !== options.liveRoom.ownerToken) return json(res, 403, { error: 'Owner session required' });
+        const caller = room.me?.memberId; const owner = room.ownerMemberId;
+        if (!options.liveRoom.ownerToken && (!caller || (owner && caller !== owner))) return json(res, 403, { error: 'Owner session required' });
+        const members = room.members ?? [];
+        const callerRecord = members.find((member) => member.memberId === caller);
+        if (callerRecord?.role && callerRecord.role !== 'owner') return json(res, 403, { error: 'Owner session required' });
+        const rollbackBody = await body(req);
+        const demoResponse = await fetch(`${options.liveRoom.demoAppUrl}/api/rollback`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ step: Number(rollbackBody.step ?? 0) }) });
+        const demoData = await demoResponse.json(); return json(res, demoResponse.status, demoData);
+      } catch (error) { return json(res, 502, { error: String(error) }); }
+    }
     if (u.pathname.startsWith('/api/')) {
       if (controlCoreUrl && u.pathname.startsWith('/api/proxy/')) {
         if (!originAllowed(req, options, boundPort)) return json(res,403,{error:'origin not allowed'});
