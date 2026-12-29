@@ -12,6 +12,7 @@ const dangerousHotkey=/(cmd\s*\+\s*(q|w|delete)|command\s*\+\s*(q|w|delete)|ctrl
 function guard(plan:AlphaPlan,mode:ExecutorMode):AlphaPlan {
  if(!plan||typeof plan.summaryZh!=='string'||!['L1','L2'].includes(plan.riskLevel)||typeof plan.tool!=='string'||!plan.args||typeof plan.args!=='object')throw Error('planner output JSON schema invalid');
  const allowed=mode==='browser'?browserTools:mode==='desktop'?desktopTools:visionTools; if(!allowed.has(plan.tool as any))throw Error(`tool not allowed: ${plan.tool}`);
+ if(mode==='browser'&&plan.tool==='navigate'&&(!/^https?:\/\//i.test(String((plan.args as any).url||''))))plan.riskLevel='L2';
  if(mode==='vision'&&plan.tool!=='noop') { const a=plan.args as any; if(['vision_click','vision_double_click','vision_scroll'].includes(plan.tool)&&(!Number.isFinite(a.normX)||!Number.isFinite(a.normY)||a.normX<.02||a.normX>.98||a.normY<.02||a.normY>.98))throw Error('vision coordinate outside safety bounds'); if(plan.tool==='vision_hotkey'&&dangerousHotkey.test(`${a.modifiers||''}+${a.key||''}`))plan.riskLevel='L2'; if(typeof plan.confidence==='number'&&plan.confidence<.6)plan.riskLevel='L2'; }
  const hay=`${plan.summaryZh} ${plan.reasonZh||''} ${JSON.stringify(plan.args)}`; if(destructive.test(hay))plan.riskLevel='L2';
  return plan;

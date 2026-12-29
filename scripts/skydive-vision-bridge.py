@@ -14,23 +14,60 @@ def imports():
     from openskydive.types import DisplayGeometry
     return openskydive, QuartzBackend, Executor, Command, Frame, SessionClock, DisplayGeometry
 
+APP_ALIASES = {
+    "calculator": {"calculator", "计算器", "com.apple.calculator"},
+    "计算器": {"calculator", "计算器", "com.apple.calculator"},
+    "textedit": {"textedit", "文本编辑", "文本编辑器", "com.apple.textedit"},
+    "文本编辑": {"textedit", "文本编辑", "文本编辑器", "com.apple.textedit"},
+    "notes": {"notes", "备忘录", "com.apple.notes"},
+    "备忘录": {"notes", "备忘录", "com.apple.notes"},
+    "chrome": {"chrome", "google chrome", "谷歌浏览器", "com.google.chrome"},
+    "google chrome": {"chrome", "google chrome", "谷歌浏览器", "com.google.chrome"},
+    "谷歌浏览器": {"chrome", "google chrome", "谷歌浏览器", "com.google.chrome"},
+    "finder": {"finder", "访达", "com.apple.finder"},
+    "访达": {"finder", "访达", "com.apple.finder"},
+}
+def _norm(value):
+    return str(value or '').strip().lower().replace('.app','')
+def _candidates(requested):
+    key=_norm(requested); return APP_ALIASES.get(key,{key}) | {key}
+def _window_matches(w, requested):
+    import AppKit, Quartz
+    owner=_norm(w.get(Quartz.kCGWindowOwnerName,'')); pid=int(w.get(Quartz.kCGWindowOwnerPID,0) or 0)
+    vals={owner}
+    app=AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid) if pid else None
+    if app:
+        vals.add(_norm(app.localizedName()))
+        vals.add(_norm(app.bundleIdentifier()))
+        url=app.bundleURL()
+        if url: vals.add(_norm(url.lastPathComponent()))
+    wanted=_candidates(requested)
+    if vals & wanted: return True
+    # Quartz owner fallback keeps discovery working even when NSRunningApplication is transient.
+    owner_alias={'计算器':'calculator','文本编辑':'textedit','备忘录':'notes','访达':'finder','谷歌浏览器':'google chrome'}
+    return owner_alias.get(owner,owner) in wanted
 def windows(app: str):
     import Quartz
     rows = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements, Quartz.kCGNullWindowID) or []
     out=[]
     for w in rows:
-        owner=str(w.get(Quartz.kCGWindowOwnerName,'') or '')
-        if owner.lower()!=app.lower(): continue
+        if not _window_matches(w,app): continue
         b=w.get(Quartz.kCGWindowBounds) or {}
-        if float(b.get('w',0))<2 or float(b.get('h',0))<2: continue
-        out.append({"windowId":int(w.get(Quartz.kCGWindowNumber,0)),"appName":owner,"windowTitle":str(w.get(Quartz.kCGWindowName,'') or ''),"x":float(b.get('X',0)),"y":float(b.get('Y',0)),"width":float(b.get('Width',b.get('w',0))),"height":float(b.get('Height',b.get('h',0))),"displayScale":1.0,"layer":int(w.get(Quartz.kCGWindowLayer,0))})
+        width=float(b.get('Width',b.get('w',0))); height=float(b.get('Height',b.get('h',0)))
+        if width<100 or height<100: continue
+        owner=str(w.get(Quartz.kCGWindowOwnerName,'') or '')
+        out.append({"windowId":int(w.get(Quartz.kCGWindowNumber,0)),"appName":owner,"windowTitle":str(w.get(Quartz.kCGWindowName,'') or ''),"x":float(b.get('X',0)),"y":float(b.get('Y',0)),"width":width,"height":height,"displayScale":1.0,"layer":int(w.get(Quartz.kCGWindowLayer,0))})
     return [x for x in out if x['layer']==0] or out
 
 def locate(app, launch=False):
     ws=windows(app)
     if not ws and launch and app in SAFE_LAUNCH:
         subprocess.run(["open","-a",app], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        for _ in range(30):
+        for _ in range(40):
+            time.sleep(.1); ws=windows(app)
+            if any(w["layer"]==0 and w["width"]>=100 and w["height"]>=100 for w in ws): break
+    if not ws:
+        for _ in range(10):
             time.sleep(.1); ws=windows(app)
             if ws: break
     if not ws: raise RuntimeError(f"target window not found: {app}")
@@ -56,14 +93,14 @@ def health():
 
 def act(args):
     _, QuartzBackend, Executor, Command, Frame, SessionClock, DisplayGeometry = imports()
-    before=locate(args.app); expected=int(args.window_id)
+    initial=windows(args.app); before=max(initial,key=lambda x:x['width']*x['height']) if initial else locate(args.app); expected=int(args.window_id)
     if before['windowId']!=expected: raise RuntimeError("target window identity changed")
     action=json.loads(args.action_json)
     tool=action.get('tool'); a=action.get('args') or {}
     nx=float(a.get('normX',.5)); ny=float(a.get('normY',.5))
     if not (0.02<=nx<=.98 and .02<=ny<=.98): raise RuntimeError("normalized coordinate outside safety bounds")
     # Re-verify immediately before input, and target only this window.
-    current=locate(args.app)
+    current_rows=windows(args.app); current=max(current_rows,key=lambda x:x['width']*x['height']) if current_rows else before
     if current['windowId']!=expected or any(abs(current[k]-before[k])>.5 for k in ('x','y','width','height')): raise RuntimeError("target window moved unexpectedly")
     subprocess.run(["osascript","-e",f'tell application {args.app!r} to activate'],check=False,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     w=current; point=(w['x']+nx*w['width'],w['y']+ny*w['height'])
