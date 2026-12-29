@@ -140,7 +140,7 @@ export class LiveKitRoomAdapter {
       );
     }
 
-    const canPublishScreen = isDaemon;
+    const canPublishScreen = isDaemon || req.kind === 'owner';
     const canPublishMicrophone = !isDaemon && req.admitted && req.kind !== 'observer';
 
     const token = new AccessToken(this.apiKey, this.apiSecret, {
@@ -164,14 +164,14 @@ export class LiveKitRoomAdapter {
       },
     });
 
-    if (isDaemon) {
-      // ONLY Host Daemon service identity is granted screen_share publish rights.
+    if (isDaemon || req.kind === 'owner') {
+      // Daemon and owner may publish screen share. Owners may also publish microphone.
       token.addGrant({
         roomJoin: true,
         room: req.roomName,
         canPublish: true,
-        canPublishSources: [TrackSource.SCREEN_SHARE],
-        canSubscribe: false,
+        canPublishSources: isDaemon ? [TrackSource.SCREEN_SHARE] : [TrackSource.MICROPHONE, TrackSource.SCREEN_SHARE],
+        canSubscribe: true,
         canPublishData: false,
         canUpdateOwnMetadata: false,
         roomAdmin: false,

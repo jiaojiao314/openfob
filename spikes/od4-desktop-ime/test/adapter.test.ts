@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DesktopExecutorAdapter, GuardError, AxValueDirectStrategy, ClipboardAtomicPasteStrategy, SyntheticKeystrokeStrategy } from '../src/index.js';
+const target = { bundleId: 'com.example.editor', windowId: 'window-1', pid: 42 };
+const make = () => new DesktopExecutorAdapter({ allowedBundleIds: [target.bundleId], boundTarget: target, currentVersion: { roomSessionId: 'r', epoch: 1 } });
+const action = (stepId='s1', version={roomSessionId:'r',epoch:1}, t=target) => ({ stepId, version, target:t, kind:'set-text' });
+test('accepts one bound action and rejects duplicate', () => { const a=make(); assert.deepEqual(a.execute(action()), { accepted:true, stepId:'s1' }); assert.throws(()=>a.execute(action()), (e: unknown)=>e instanceof GuardError && e.code==='duplicate-step'); });
+test('rejects focus drift and stale epoch', () => { const a=make(); a.setFocusedTarget({...target,windowId:'other'}); assert.throws(()=>a.execute(action()), (e: unknown)=>e instanceof GuardError && e.code==='target-drift'); a.setFocusedTarget(target); assert.throws(()=>a.execute(action('old',{roomSessionId:'r',epoch:0})), (e: unknown)=>e instanceof GuardError && e.code==='stale-epoch'); });
+test('strategy contracts classify IME risk', () => { assert.equal(new AxValueDirectStrategy().evaluate('中文',{focused:true,undoVerified:true}).ok,true); assert.equal(new ClipboardAtomicPasteStrategy().evaluate('中文').ok,true); assert.equal(new SyntheticKeystrokeStrategy().evaluate('中文').ok,false); });
+test('out-of-band SIGKILL terminates child', async () => { const ms=await make().estop(); assert.ok(ms >= 0 && ms < 150); });

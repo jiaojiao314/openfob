@@ -9,6 +9,7 @@ import {
   type TrackASemanticIntent,
 } from '@openfob/model-gateway';
 import { ControlCoreEngine, type ControlCoreOptions } from './room-engine.js';
+import { LiveKitRoomAdapter } from './livekit.js';
 import {
   ControlCoreError,
   type ControlBroadcastEvent,
@@ -30,6 +31,9 @@ import {
 export interface ControlPlaneServerOptions extends ControlCoreOptions {
   host?: string;
   port?: number;
+  livekitApiKey?: string;
+  livekitApiSecret?: string;
+  livekitUrl?: string;
 }
 
 interface DaemonSocketMeta {
@@ -135,7 +139,14 @@ export class ControlPlaneServer {
   private boundPort = 0;
 
   constructor(options: ControlPlaneServerOptions) {
-    this.engine = new ControlCoreEngine(options);
+    this.engine = new ControlCoreEngine({
+      ...options,
+      livekit: options.livekit ?? new LiveKitRoomAdapter({
+        apiKey: options.livekitApiKey,
+        apiSecret: options.livekitApiSecret,
+        livekitUrl: options.livekitUrl,
+      }),
+    });
     this.host = options.host ?? '127.0.0.1';
     this.requestedPort = options.port ?? 0;
 
@@ -985,7 +996,24 @@ export class ControlPlaneServer {
       const subpath = roomMatch[2] ?? '';
 
       if (method === 'GET' && subpath === '') {
-        sendJson(res, 200, this.engine.getRoomSnapshot(roomId));
+        const snapshot = this.engine.getRoomSnapshot(roomId);
+        const bearer = extractBearerToken(req);
+        if (bearer) {
+          try {
+            const auth = this.engine.authenticateMemberToken(bearer);
+            if (auth.room.roomId !== roomId) {
+              sendJson(res, 403, { code: 'ROOM_MISMATCH', message: 'Session token does not belong to this room.' });
+              return;
+            }
+            const member = auth.member;
+            sendJson(res, 200, { ...snapshot, me: { memberId:member.memberId, userId:member.userId, deviceId:member.deviceId, nickname:member.nickname, role:member.role, admitted:member.admitted, canBeDirected:member.canBeDirected, removed:member.removed, connected:member.connected, admittedAt:member.admittedAt, removedAt:member.removedAt, disconnectedAt:member.disconnectedAt } });
+            return;
+          } catch {
+            sendJson(res, 401, { code: 'SESSION_TOKEN_INVALID', message: 'Unknown member session token.' });
+            return;
+          }
+        }
+        sendJson(res, 200, snapshot);
         return;
       }
 
@@ -1070,6 +1098,25 @@ export class ControlPlaneServer {
           actorMemberId: member.memberId,
           toMemberId: body.toMemberId ? String(body.toMemberId) : undefined,
           transferId: body.transferId ? String(body.transferId) : undefined,
+        });
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (method === 'POST' && subpath === '/mode') {
+        const requested = String(body.mode ?? '');
+        if (requested !== 'observing' && requested !== 'directed' && requested !== 'discussing') {
+          throw new ControlCoreError('INVALID_ROOM_MODE', 'Room mode must be observing, directed, or discussing.');
+        }
+        const snapshot = this.engine.getRoomSnapshot(roomId);
+        if (body.epoch !== undefined && Number(body.epoch) !== snapshot.epoch) {
+          throw new ControlCoreError('STALE_EPOCH', 'Room mode request epoch is stale.');
+        }
+        const result = this.engine.setRoomMode({
+          roomId,
+          roomSessionId: String(body.roomSessionId ?? ''),
+          actorMemberId: member.memberId,
+          mode: requested as Exclude<RoomMode, 'host_transfer_pending'>,
         });
         sendJson(res, 200, result);
         return;
@@ -1201,6 +1248,23 @@ export class ControlPlaneServer {
         return;
       }
 
+      if (method === 'POST' && subpath === '/livekit-token') {
+        const token = await this.engine.mintLiveKitTokenForMember({
+          roomId,
+          memberId: member.memberId,
+        });
+        sendJson(res, 200, {
+          token: token.jwt,
+          roomName: token.roomName,
+          identity: token.identity,
+          role: token.kind,
+          admitted: member.admitted,
+          canShareScreen: token.canPublishScreen,
+          livekitPath: '/livekit',
+        });
+        return;
+      }
+
       sendJson(res, 404, { error: 'NOT_FOUND' });
     } catch (err) {
       if (err instanceof ControlCoreError) {
@@ -1211,6 +1275,8 @@ export class ControlPlaneServer {
               ? 403
               : err.code === 'PAIRING_RATE_LIMITED' || err.code === 'EMERGENCY_STOP_RATE_LIMITED'
                 ? 429
+              : err.code === 'STALE_EPOCH' || err.code === 'WAITING_FOR_STOP_ACK' || err.code === 'ROOM_PAUSED' || err.code === 'ROOM_NOT_DIRECTED'
+                ? 409
                 : 400;
         sendJson(res, status, { code: err.code, message: err.message, details: err.details });
         return;

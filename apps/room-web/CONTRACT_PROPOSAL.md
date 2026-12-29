@@ -1,0 +1,5 @@
+# Control-core integration contract proposal
+
+HTTP endpoints expected by the console are `GET /api/state`, `POST /api/pairing`, `POST /api/members/:memberId/admit|reject`, `POST /api/host/transfer`, `POST /api/host/reclaim`, `POST /api/grant`, `POST /api/estop`, `POST /api/resume`, `POST /api/observe-ack`, `POST /api/proposals`, and `POST /api/proposals/:proposalId/approve|reject`. Responses should include the v0.4 room snapshot with `roomSessionId`, monotonic `epoch`, role/member views, task state, proposal records and `stop.ack`/`observe.ack` barrier status.
+
+The browser WebSocket should publish `room.snapshot`, `room.epoch.bump`, `member.admission.requested`, `member.admission.changed`, `host.transfer.pending`, `host.transfer.committed`, `grant.changed`, `task.state`, `stop.requested`, `stop.ack`, `observe.ack`, `proposal.created`, `proposal.invalidated`, and `audit.appended`. Every mutating event carries `(roomSessionId, epoch)` and stale proposal/action responses use HTTP 409. This is a proposal for integration and is unverified against a live control-core deployment.

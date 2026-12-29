@@ -50,6 +50,7 @@ export interface TrackAStepResult {
   frameId: number;
   pageUrl: string | null;
   reason?: string;
+  recovery?: string;
 }
 
 function extractText(result: McpToolCallResult): string {
@@ -200,28 +201,123 @@ export class PlaywrightMcpAdapter {
         value: targetNode.value,
       };
 
-      const callRes = await this.callGuardedTool(
-        'browser_type',
-        {
+      // @playwright/mcp 0.0.88 implements slowly=true with
+      // pressSequentially(), which appends to the current value. Clear the
+      // field first so a slow, interruptible edit retains set_text's replacement
+      // semantics. Any non-abort failure is read back and, when needed, restored.
+      if (action.slowly && targetNode.value) {
+        const recoverSlowFailure = async (failure: unknown, phase: string, resultText?: string): Promise<TrackAStepResult> => {
+          if (failure instanceof McpAbortedError) throw failure;
+          let post: TrackAObservation;
+          try {
+            post = await this.observe();
+          } catch (err) {
+            if (err instanceof McpAbortedError) throw err;
+            return {
+              status: 'failed', before: beforeSummary, after: null, readbackVerified: false,
+              frameId: this.latestFrameId, pageUrl: this.latestSnapshot?.pageUrl ?? null,
+              reason: `${phase}_POST_FAILURE_READBACK_UNAVAILABLE: ${err instanceof Error ? err.message : String(err)}`,
+              recovery: 'unverified',
+            };
+          }
+          const postNode = post.snapshot.byRef.get(action.targetRef) ??
+            findNodeByRoleAndName(post.snapshot, targetNode.role, targetNode.name);
+          const observed = postNode?.value ?? null;
+          const afterSummary = {
+            ref: postNode?.ref ?? null, role: postNode?.role ?? targetNode.role,
+            name: postNode?.name ?? targetNode.name, value: observed,
+          };
+          const detail = resultText ? `: ${resultText}` : failure instanceof Error ? `: ${failure.message}` : '';
+          if (observed === beforeSummary.value) {
+            return {
+              status: 'failed', before: beforeSummary, after: afterSummary, readbackVerified: false,
+              frameId: post.frameId, pageUrl: post.snapshot.pageUrl,
+              reason: `${phase}_FAILED${detail}; no partial write occurred`, recovery: 'unchanged',
+            };
+          }
+          if (!postNode) {
+            return {
+              status: 'failed', before: beforeSummary, after: afterSummary, readbackVerified: false,
+              frameId: post.frameId, pageUrl: post.snapshot.pageUrl,
+              reason: `${phase}_FAILED${detail}; partial write detected but target unavailable for restoration`,
+              recovery: 'unrecovered',
+            };
+          }
+          try {
+            const restoreRes = await this.callGuardedTool('browser_type', {
+              target: postNode.ref, element: postNode.name, text: beforeSummary.value ?? '', slowly: false, submit: false,
+            }, postNode);
+            if (restoreRes.isError) throw new Error(extractText(restoreRes));
+          } catch (err) {
+            if (err instanceof McpAbortedError) throw err;
+            return {
+              status: 'failed', before: beforeSummary, after: afterSummary, readbackVerified: false,
+              frameId: post.frameId, pageUrl: post.snapshot.pageUrl,
+              reason: `${phase}_FAILED${detail}; partial write detected, restoration failed: ${err instanceof Error ? err.message : String(err)}`,
+              recovery: 'unrecovered',
+            };
+          }
+          let restored: TrackAObservation;
+          try {
+            restored = await this.observe();
+          } catch (err) {
+            if (err instanceof McpAbortedError) throw err;
+            return {
+              status: 'failed', before: beforeSummary, after: null, readbackVerified: false,
+              frameId: this.latestFrameId, pageUrl: this.latestSnapshot?.pageUrl ?? null,
+              reason: `${phase}_FAILED${detail}; restoration issued but verification readback unavailable`,
+              recovery: 'unverified',
+            };
+          }
+          const restoredNode = restored.snapshot.byRef.get(action.targetRef) ??
+            findNodeByRoleAndName(restored.snapshot, targetNode.role, targetNode.name);
+          const restoredValue = restoredNode?.value ?? null;
+          const verified = restoredValue === beforeSummary.value;
+          return {
+            status: 'failed', before: beforeSummary,
+            after: { ref: restoredNode?.ref ?? null, role: restoredNode?.role ?? targetNode.role,
+              name: restoredNode?.name ?? targetNode.name, value: restoredValue },
+            readbackVerified: false, frameId: restored.frameId, pageUrl: restored.snapshot.pageUrl,
+            reason: `${phase}_FAILED${detail}; partial write restored${verified ? ' and verified' : ', but restoration did not verify'}`,
+            recovery: verified ? 'restored-verified' : 'unrecovered',
+          };
+        };
+
+        let clearRes: McpToolCallResult;
+        try {
+          clearRes = await this.callGuardedTool('browser_type', {
+            target: action.targetRef, element: action.element ?? targetNode.name, text: '', submit: false,
+          }, targetNode);
+        } catch (err) {
+          return recoverSlowFailure(err, 'PRE_CLEAR');
+        }
+        if (clearRes.isError) return recoverSlowFailure(undefined, 'PRE_CLEAR', extractText(clearRes));
+
+        let callRes: McpToolCallResult;
+        try {
+          callRes = await this.callGuardedTool('browser_type', {
+            target: action.targetRef, element: action.element ?? targetNode.name,
+            text: action.value, submit: false, slowly: true,
+          }, targetNode);
+        } catch (err) {
+          return recoverSlowFailure(err, 'SLOW_TYPE');
+        }
+        if (callRes.isError) return recoverSlowFailure(undefined, 'SLOW_TYPE', extractText(callRes));
+      } else {
+        const callRes = await this.callGuardedTool('browser_type', {
           target: action.targetRef,
           element: action.element ?? targetNode.name,
           text: action.value,
           submit: false,
           ...(action.slowly ? { slowly: true } : {}),
-        },
-        targetNode,
-      );
-
-      if (callRes.isError) {
-        return {
-          status: 'failed',
-          before: beforeSummary,
-          after: null,
-          readbackVerified: false,
-          frameId: this.latestFrameId,
-          pageUrl: this.latestSnapshot.pageUrl,
-          reason: `MCP_ACTION_REJECTED: ${extractText(callRes)}`,
-        };
+        }, targetNode);
+        if (callRes.isError) {
+          return {
+            status: 'failed', before: beforeSummary, after: null, readbackVerified: false,
+            frameId: this.latestFrameId, pageUrl: this.latestSnapshot.pageUrl,
+            reason: `MCP_ACTION_REJECTED: ${extractText(callRes)}`,
+          };
+        }
       }
 
       const post = await this.observe();
