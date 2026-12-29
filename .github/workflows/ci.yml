@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Typecheck and deterministic tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.13.1
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm build
+      # The host-daemon e2e-integration suite launches real Chrome and is
+      # intentionally excluded from this standard runner job. Run it on a
+      # browser-capable Mac mini verification host with `pnpm test`.
+      - name: Deterministic unit and integration tests
+        run: >-
+          node --no-warnings=ExperimentalWarning --test
+          packages/model-gateway/dist/test/model-gateway.test.js
+          packages/control-core/dist/test/admission-host-30.test.js
+          packages/control-core/dist/test/barrier-restart-heartbeat.test.js
+          packages/control-core/dist/test/pairing-security.test.js
+          packages/host-daemon/dist/test/d4-full-chain.test.js
+          packages/host-daemon/dist/test/host-daemon.test.js
+          packages/executors/playwright-mcp/dist/test/whitelist.test.js
+          apps/demo-app/dist/test/demo-app.test.js
+      - name: Browser E2E policy note
+        run: echo "Browser-dependent host-daemon e2e-integration.test.ts is deferred to a Chrome-capable verification host; no Playwright browser download is required for this CI job."
