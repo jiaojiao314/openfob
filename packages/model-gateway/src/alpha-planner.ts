@@ -12,6 +12,7 @@ const destructive = /(删除|清空|支付|付款|下单|提交|发布|保存|�
 function guard(plan: AlphaPlan, mode: ExecutorMode): AlphaPlan {
   const valid = typeof plan.summaryZh==='string' && (plan.riskLevel==='L1'||plan.riskLevel==='L2') && typeof plan.tool==='string' && plan.args && typeof plan.args==='object';
   if (!valid) throw new Error('planner output JSON schema invalid');
+  if (plan.tool.startsWith(`${mode}.`) || plan.tool.startsWith(`${mode}=`)) plan.tool = plan.tool.slice(mode.length + 1);
   if (!(mode==='browser'?browserTools:desktopTools).has(plan.tool)) throw new Error(`tool not allowed: ${plan.tool}`);
   if (mode==='browser' && plan.tool==='navigate' && (typeof plan.args.url!=='string' || !/^https?:\/\//i.test(plan.args.url))) plan.riskLevel='L2';
   const haystack = `${plan.summaryZh} ${plan.reasonZh??''} ${JSON.stringify(plan.args)}`;
