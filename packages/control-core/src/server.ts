@@ -1108,6 +1108,10 @@ export class ControlPlaneServer {
         if (requested !== 'observing' && requested !== 'directed' && requested !== 'discussing') {
           throw new ControlCoreError('INVALID_ROOM_MODE', 'Room mode must be observing, directed, or discussing.');
         }
+        const snapshot = this.engine.getRoomSnapshot(roomId);
+        if (body.epoch !== undefined && Number(body.epoch) !== snapshot.epoch) {
+          throw new ControlCoreError('STALE_EPOCH', 'Room mode request epoch is stale.');
+        }
         const result = this.engine.setRoomMode({
           roomId,
           roomSessionId: String(body.roomSessionId ?? ''),
@@ -1271,6 +1275,8 @@ export class ControlPlaneServer {
               ? 403
               : err.code === 'PAIRING_RATE_LIMITED' || err.code === 'EMERGENCY_STOP_RATE_LIMITED'
                 ? 429
+              : err.code === 'STALE_EPOCH' || err.code === 'WAITING_FOR_STOP_ACK' || err.code === 'ROOM_PAUSED' || err.code === 'ROOM_NOT_DIRECTED'
+                ? 409
                 : 400;
         sendJson(res, status, { code: err.code, message: err.message, details: err.details });
         return;
