@@ -60,20 +60,37 @@ def windows(app: str):
     return [x for x in out if x['layer']==0] or out
 
 def activate_target(requested):
-    """Bring a possibly Stage-Manager-hidden app forward before taking a fresh window list."""
+    """Move target out of a Stage Manager strip and make it frontmost."""
     import AppKit
     wanted=_candidates(requested)
-    for app in AppKit.NSWorkspace.sharedWorkspace().runningApplications():
+    def matches(app):
+        if not app: return False
         vals={_norm(app.localizedName()),_norm(app.bundleIdentifier())}
         url=app.bundleURL()
         if url: vals.add(_norm(url.lastPathComponent()))
-        if vals & wanted:
-            app.activateWithOptions_(AppKit.NSApplicationActivateIgnoringOtherApps)
-            return True
-    # Launching a safe app is intentionally limited to the bridge allow-list.
-    if requested in SAFE_LAUNCH or _norm(requested) in {_norm(x) for x in SAFE_LAUNCH}:
+        return bool(vals & wanted)
+    running=AppKit.NSWorkspace.sharedWorkspace().runningApplications()
+    target=next((app for app in running if matches(app)),None)
+    if target is None and (requested in SAFE_LAUNCH or _norm(requested) in {_norm(x) for x in SAFE_LAUNCH}):
+        # open -a is needed when the app is not running at all
         subprocess.run(["open","-a",requested], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return True
+    # AppleScript activation plus NSRunningApplication activation handles Stage Manager.
+    escaped=str(requested).replace('\\','\\\\').replace('"','\\"')
+    subprocess.run(["osascript","-e",f'tell application "{escaped}" to activate'], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if target is not None:
+        target.activateWithOptions_(AppKit.NSApplicationActivateIgnoringOtherApps)
+    deadline=time.monotonic()+2.0
+    while time.monotonic()<deadline:
+        front=AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+        if matches(front):
+            # Let the main-stage window settle after Stage Manager animation.
+            time.sleep(.5)
+            return True
+        if target is None:
+            running=AppKit.NSWorkspace.sharedWorkspace().runningApplications()
+            target=next((app for app in running if matches(app)),None)
+            if target is not None: target.activateWithOptions_(AppKit.NSApplicationActivateIgnoringOtherApps)
+        time.sleep(.1)
     return False
 
 def fresh_target(requested, window_id=None):
@@ -93,6 +110,7 @@ def fresh_target(requested, window_id=None):
     raise RuntimeError(f"target window not found: {requested}")
 
 def locate(app, launch=False):
+    activate_target(app)
     ws=windows(app)
     if not ws and launch and app in SAFE_LAUNCH:
         subprocess.run(["open","-a",app], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -133,16 +151,24 @@ def act(args):
     # then resolve the identity and bounds from a fresh on-screen list.
     w=fresh_target(args.app,args.window_id)
     point=(w['x']+nx*w['width'],w['y']+ny*w['height'])
+    activate_target(args.app); time.sleep(.5)
     verb={'vision_click':'click','vision_double_click':'double','vision_type':'type','vision_scroll':'scroll','vision_hotkey':'press'}.get(tool)
     if verb:
-        if verb in ('click','double'): cmdargs={'x':point[0],'y':point[1]}
+        if verb in ('click','double'): cmdargs={'x':nx*w['width'],'y':ny*w['height']}
         elif verb=='type': cmdargs={'text':str(a.get('text',''))}
-        elif verb=='scroll': cmdargs={'x':point[0],'y':point[1],'dx':0,'dy':(-400 if a.get('direction')=='up' else 400)*max(1,min(10,int(a.get('amount',1))))}
+        elif verb=='scroll': cmdargs={'x':nx*w['width'],'y':ny*w['height'],'dx':0,'dy':(-400 if a.get('direction')=='up' else 400)*max(1,min(10,int(a.get('amount',1))))}
         else:
             key=str(a.get('key','')).upper(); mods=[str(x).upper() for x in a.get('modifiers',[])]
             cmdargs={'keys':mods+[key]}
         frame=Frame(Path(args.out).read_bytes() if Path(args.out).exists() else b'',max(1,int(w['width'])),max(1,int(w['height'])),0,display=DisplayGeometry(0,w['x'],w['y'],w['width'],w['height'],1.0))
-        res=asyncio.run(Executor(QuartzBackend(),SessionClock(),live=True).execute(Command(verb,cmdargs,json.dumps(cmdargs)),frame))
+        backend=QuartzBackend()
+        if verb in ('click','double'):
+            _post=backend.post
+            def _paced(event):
+                if event.kind=='mouse_up': time.sleep(.05)
+                _post(event)
+            backend.post=_paced
+        res=asyncio.run(Executor(backend,SessionClock(),live=True).execute(Command(verb,cmdargs,json.dumps(cmdargs)),frame))
         if res.error: raise RuntimeError(res.error)
     time.sleep(.30)
     post=fresh_target(args.app,w['windowId'])
