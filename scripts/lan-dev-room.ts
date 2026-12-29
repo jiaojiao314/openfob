@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, appendFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, appendFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startDemoServer } from '../apps/demo-app/dist/src/server.js';
@@ -7,7 +7,7 @@ import { HostDaemon, HostDaemonControlBridge } from '../packages/host-daemon/dis
 import { createRoomServer } from '../apps/room-web/dist/src/server.js';
 
 export interface LanDevRoomOptions { host?: string; roomPort?: number; controlPort?: number; demoPort?: number; headless?: boolean; logFile?: string; smokeExit?: boolean; }
-export interface LanDevRoomHandle { room: ReturnType<typeof createRoomServer>; control: ControlPlaneServer; demo: Awaited<ReturnType<typeof startDemoServer>>; daemon: HostDaemon; bridge: HostDaemonControlBridge; roomId: string; roomSessionId: string; epoch: number; pairingCode: string; ownerSessionToken: string; inviteToken: string; close(): Promise<void>; }
+export interface LanDevRoomHandle { room: ReturnType<typeof createRoomServer>; control: ControlPlaneServer; demo: Awaited<ReturnType<typeof startDemoServer>>; daemon: HostDaemon; bridge: HostDaemonControlBridge; roomId: string; roomSessionId: string; epoch: number; pairingCode: string; ownerSessionToken: string; inviteToken: string; logFile: string; close(): Promise<void>; }
 
 async function eventLog(path: string, event: Record<string, unknown>): Promise<void> { await appendFile(path, JSON.stringify({at:new Date().toISOString(),...event})+'\n'); }
 export async function startLanDevRoom(options: LanDevRoomOptions = {}): Promise<LanDevRoomHandle> {
@@ -24,14 +24,56 @@ export async function startLanDevRoom(options: LanDevRoomOptions = {}): Promise<
   const room=createRoomServer({host,port:options.roomPort ?? 14100,controlCoreUrl:control.baseUrl,controlCoreToken:paired.ownerSessionToken,allowedOrigins}); const roomAddr=await room.start(); if ((options.roomPort ?? 14100)===0) { allowedOrigins.push(`http://${host}:${roomAddr.port}`,`http://127.0.0.1:${roomAddr.port}`,`http://localhost:${roomAddr.port}`); }
   await eventLog(logFile,{type:'stack.started',roomId:paired.room.roomId,roomSessionId:paired.roomSessionId,epoch:paired.epoch});
   const close=async()=>{await eventLog(logFile,{type:'stack.stopping'});await bridge.disconnect();await daemon.shutdown();await room.stop();await control.close();await demo.close();await rm(dir,{recursive:true,force:true});};
-  return {room,control,demo,daemon,bridge,roomId:paired.room.roomId,roomSessionId:paired.roomSessionId,epoch:paired.epoch,pairingCode:pairing.code,ownerSessionToken:paired.ownerSessionToken,inviteToken:paired.inviteToken,close};
+  return {room,control,demo,daemon,bridge,logFile,roomId:paired.room.roomId,roomSessionId:paired.roomSessionId,epoch:paired.epoch,pairingCode:pairing.code,ownerSessionToken:paired.ownerSessionToken,inviteToken:paired.inviteToken,close};
+}
+
+
+async function runSmoke(app: LanDevRoomHandle, logFile: string): Promise<Record<string, unknown>> {
+  const addr = app.room.server.address() as { port: number };
+  const proxy = `http://127.0.0.1:${addr.port}/api/proxy`;
+  const json = async (url: string, init: RequestInit = {}) => {
+    const response = await fetch(url, { ...init, headers: { 'content-type': 'application/json', ...(init.headers ?? {}) } });
+    const data = await response.json() as any;
+    if (!response.ok) throw new Error(`${response.status} ${JSON.stringify(data)}`);
+    return data;
+  };
+  const roomBefore = await json(`${proxy}/api/rooms/${app.roomId}`);
+  const guest = await json(`${app.control.baseUrl}/api/rooms/join`, { method: 'POST', body: JSON.stringify({ inviteToken: app.inviteToken, nickname: 'Smoke Guest' }) });
+  const admitted = await json(`${proxy}/api/rooms/${app.roomId}/admit`, { method: 'POST', body: JSON.stringify({ roomSessionId: roomBefore.roomSessionId, targetMemberId: guest.member.memberId }) });
+  const epoch = admitted.snapshot.epoch;
+  const designated = await json(`${proxy}/api/rooms/${app.roomId}/host/designate`, { method: 'POST', body: JSON.stringify({ roomSessionId: admitted.snapshot.roomSessionId, targetMemberId: guest.member.memberId }) });
+  let readySnapshot = designated.snapshot; for (let i = 0; i < 50 && (readySnapshot.stopAckReceived === false || readySnapshot.reobservedAfterStop === false); i++) { await new Promise((resolve) => setTimeout(resolve, 100)); readySnapshot = await json(`${proxy}/api/rooms/${app.roomId}`); }
+  const granted = await json(`${app.control.baseUrl}/api/rooms/${app.roomId}/grant`, { method: 'POST', headers: { authorization: `Bearer ${guest.sessionToken}` }, body: JSON.stringify({ roomSessionId: readySnapshot.roomSessionId, targetMemberId: roomBefore.ownerMemberId }) });
+  let commandReady = granted.snapshot; for (let i = 0; i < 50 && (commandReady.stopAckReceived === false || commandReady.reobservedAfterStop === false || commandReady.taskState === 'stopping'); i++) { await new Promise((resolve) => setTimeout(resolve, 100)); commandReady = await json(`${proxy}/api/rooms/${app.roomId}`); }
+  const commandEpoch = commandReady.epoch;
+  const stepId = `lan-smoke-${Date.now()}`;
+  const command = await json(`${proxy}/api/rooms/${app.roomId}/command`, { method: 'POST', body: JSON.stringify({ turnId: `turn-${stepId}`, roomSessionId: granted.snapshot.roomSessionId, startedEpoch: commandEpoch, epoch: commandEpoch, mode: 'directed', text: '把主标题改成周末公开课', stepId, runId: `run-${stepId}`, stepResultTimeoutMs: 4000 }) });
+  const readback = command.stepResult?.after?.value;
+  if (readback !== '周末公开课' || command.stepResult?.readbackVerified !== true) throw new Error(`browser DOM readback failed: ${String(readback)}; command=${JSON.stringify(command)}`);
+  const chromePid = app.daemon.browserHost.pid;
+  const stop = await json(`${proxy}/api/rooms/${app.roomId}/stop`, { method: 'POST', body: JSON.stringify({ roomSessionId: granted.snapshot.roomSessionId, reason: 'LAN_SMOKE' }) });
+  let stopSnapshot = stop.snapshot; for (let i = 0; i < 50 && stopSnapshot.stopAckReceived !== true; i++) { await new Promise((resolve) => setTimeout(resolve, 100)); stopSnapshot = await json(`${proxy}/api/rooms/${app.roomId}`); }
+  if (stopSnapshot.stopAckReceived !== true || app.daemon.browserHost.pid !== chromePid) throw new Error('e-stop did not preserve browser process');
+  const stopAck = { epoch: stopSnapshot.epoch, browserAlive: app.daemon.browserHost.pid === chromePid };
+  const resumeEpoch = stopAck.epoch + 1;
+  const resumeWait = app.control.waitForOwnerResumeAck(app.roomId, resumeEpoch, 5000);
+  const resumed = await json(`${proxy}/api/rooms/${app.roomId}/resume`, { method: 'POST', body: JSON.stringify({ roomSessionId: stop.snapshot.roomSessionId }) });
+  await resumeWait;
+  const audit = await json(`${proxy}/api/rooms/${app.roomId}/audit?limit=200`);
+  const events = audit.events ?? [];
+  await eventLog(logFile, { type: 'smoke.command', roomSessionId: granted.snapshot.roomSessionId, epoch: commandEpoch, stepId, status: command.status ?? command.data?.status });
+  await eventLog(logFile, { type: 'stop.ack', roomSessionId: app.roomSessionId, epoch: stopAck.epoch, stepId, browserAlive: stopAck.browserAlive });
+  const logContents = await readFile(logFile, 'utf8'); if (!logContents.includes('stop.ack') || !logContents.includes(stepId) || !logContents.includes(app.roomSessionId)) throw new Error('JSONL event log proof is incomplete');
+  const summary = { ok: true, logEvents: logContents.trim().split('\n').filter(Boolean).length, roomSessionId: app.roomSessionId, epoch, commandEpoch, stepId, commandStatus: command.status ?? command.data?.status, stopAck: true, browserAlive: stopAck.browserAlive, chromePid, resumedEpoch: resumed.snapshot?.epoch ?? resumeEpoch, auditEvents: events.length, logFile, stepResultTimeoutMs: 4000, heartbeatTimeoutMs: 3000 };
+  return summary;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const arg=(name:string, fallback?:string)=>{const i=process.argv.indexOf(name);return i>=0?process.argv[i+1]:fallback;};
   const opts:LanDevRoomOptions={host:arg('--host',process.env.HOST||'127.0.0.1'),roomPort:Number(arg('--room-port','14100')),controlPort:Number(arg('--control-port','14101')),demoPort:Number(arg('--demo-port','14102')),headless:arg('--headless','true')!=='false',logFile:arg('--log-file'),smokeExit:process.argv.includes('--smoke-exit')};
   const app=await startLanDevRoom(opts); const addr=app.room.server.address() as {port:number};
-  console.log(JSON.stringify({roomUrl:`http://${opts.host}:${addr.port}`,roomId:app.roomId,roomSessionId:app.roomSessionId,epoch:app.epoch,pairingCode:app.pairingCode,ownerSessionToken:app.ownerSessionToken,inviteToken:app.inviteToken,logFile:opts.logFile,stepResultTimeoutMs:4000,heartbeatTimeoutMs:3000}));
-  if(opts.smokeExit){await fetch(`http://127.0.0.1:${addr.port}/api/proxy/health`);await app.close();process.exit(0);}
+  const startup={roomWebUrl:`http://${opts.host}:${addr.port}`,roomId:app.roomId,roomSessionId:app.roomSessionId,epoch:app.epoch,pairingCode:app.pairingCode,ownerToken:app.ownerSessionToken,inviteToken:app.inviteToken,logFile:app.logFile,stepResultTimeoutMs:4000,heartbeatTimeoutMs:3000};
+  console.log(JSON.stringify(startup));
+  if(opts.smokeExit){try { const summary=await runSmoke(app, app.logFile); console.log(JSON.stringify(summary)); await app.close(); process.exit(0); } catch (error) { console.error(JSON.stringify({ok:false,error:String(error)})); await app.close(); process.exit(1); }}
   const stop=()=>{void app.close().then(()=>process.exit(0));};process.once('SIGINT',stop);process.once('SIGTERM',stop);
 }
