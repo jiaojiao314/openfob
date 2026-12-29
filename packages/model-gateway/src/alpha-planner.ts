@@ -22,11 +22,17 @@ function parse(raw: string, mode: ExecutorMode): AlphaPlan { const start=raw.ind
 export interface Planner { readonly provider:string; readonly model:string; plan(input:PlannerInput, signal?:AbortSignal):Promise<AlphaPlan>; }
 export class CodexLocalPlanner implements Planner {
  readonly provider='codex-local'; readonly model='Codex (本地)';
+  lastMode: 'fast'|'default' = 'fast';
  async plan(input:PlannerInput, signal?:AbortSignal):Promise<AlphaPlan>{
   const dir=await mkdtemp(join(tmpdir(),'openfob-plan-')); const out=join(dir,'result.json');
   const prompt=`你是OpenFob严格安全规划器。仅输出单个JSON对象，不要markdown。输入：${JSON.stringify(input)}。允许工具 browser=${[...browserTools]} desktop=${[...desktopTools]}。输出字段 summaryZh,riskLevel(L1/L2),tool,args,可选reasonZh。任何破坏性、支付、发布、删除、发送、系统设置或非http导航必须L2。`;
-  const child=spawn('/Users/macmini_ai-agent/.npm-global/bin/codex',['exec','--ephemeral','--skip-git-repo-check','--sandbox','read-only','--output-last-message',out,prompt],{stdio:'ignore'});
-  let timer:NodeJS.Timeout|undefined; try { await new Promise<void>((resolve,reject)=>{ const abort=()=>{child.kill('SIGKILL');reject(new Error('planner aborted'));}; if(signal?.aborted)return abort(); signal?.addEventListener('abort',abort,{once:true}); timer=setTimeout(()=>{child.kill('SIGKILL');reject(new Error('planner timeout'));},25000); child.once('error',reject); child.once('exit',code=>code===0?resolve():reject(new Error(`planner exit ${code}`))); }); return parse(await readFile(out,'utf8'),input.executorMode); } finally { if(timer)clearTimeout(timer); await rm(dir,{recursive:true,force:true}); }
+  const runOnce = (fast:boolean) => new Promise<void>((resolve,reject)=>{
+   const args=['exec','--ephemeral','--skip-git-repo-check','--sandbox','read-only',...(fast?['-c','service_tier="fast"']:[]),'--output-last-message',out,prompt];
+   const child=spawn('/Users/macmini_ai-agent/.npm-global/bin/codex',args,{stdio:'ignore'}); let timer:NodeJS.Timeout|undefined;
+   const abort=()=>{child.kill('SIGKILL');reject(new Error('planner aborted'));}; if(signal?.aborted)return abort(); signal?.addEventListener('abort',abort,{once:true});
+   timer=setTimeout(()=>{child.kill('SIGKILL');reject(new Error('planner timeout'));},30000); child.once('error',reject); child.once('exit',code=>{if(timer)clearTimeout(timer); code===0?resolve():reject(new Error(`planner exit ${code}`));});
+  });
+  try { try { await runOnce(true); this.lastMode='fast'; } catch (e) { if(signal?.aborted)throw e; this.lastMode='default'; await runOnce(false); } return parse(await readFile(out,'utf8'),input.executorMode); } finally { await rm(dir,{recursive:true,force:true}); }
  }
 }
 export class OpenAICompatiblePlanner implements Planner {

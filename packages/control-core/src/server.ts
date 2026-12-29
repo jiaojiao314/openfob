@@ -996,7 +996,24 @@ export class ControlPlaneServer {
       const subpath = roomMatch[2] ?? '';
 
       if (method === 'GET' && subpath === '') {
-        sendJson(res, 200, this.engine.getRoomSnapshot(roomId));
+        const snapshot = this.engine.getRoomSnapshot(roomId);
+        const bearer = extractBearerToken(req);
+        if (bearer) {
+          try {
+            const auth = this.engine.authenticateMemberToken(bearer);
+            if (auth.room.roomId !== roomId) {
+              sendJson(res, 403, { code: 'ROOM_MISMATCH', message: 'Session token does not belong to this room.' });
+              return;
+            }
+            const member = auth.member;
+            sendJson(res, 200, { ...snapshot, me: { memberId:member.memberId, userId:member.userId, deviceId:member.deviceId, nickname:member.nickname, role:member.role, admitted:member.admitted, canBeDirected:member.canBeDirected, removed:member.removed, connected:member.connected, admittedAt:member.admittedAt, removedAt:member.removedAt, disconnectedAt:member.disconnectedAt } });
+            return;
+          } catch {
+            sendJson(res, 401, { code: 'SESSION_TOKEN_INVALID', message: 'Unknown member session token.' });
+            return;
+          }
+        }
+        sendJson(res, 200, snapshot);
         return;
       }
 
