@@ -1,6 +1,7 @@
 import { execFile, type ChildProcess } from 'node:child_process';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
+import { homedir } from 'node:os';
 import { promisify } from 'node:util';
 import type { AlphaPlan, ExecutorMode } from '@openfob/model-gateway';
 const run=promisify(execFile);
@@ -14,7 +15,7 @@ export class BrowserAlphaExecutor implements AlphaExecutor { private browser:any
 }
 export class VisionAlphaExecutor implements AlphaExecutor {
   private child?: ChildProcess; private image='/tmp/openfob-vision-frame.png'; private metadata:any; constructor(private appName='Calculator'){}
-  private bridge='scripts/skydive-vision-bridge.py'; private python='/Users/macmini_ai-agent/.openfob-runtime/openskydive-venv/bin/python';
+  private bridge='scripts/skydive-vision-bridge.py'; private python=process.env.OPENFOB_SKYDIVE_PYTHON||join(homedir(),'.openfob-runtime/openskydive-venv/bin/python');
   private async call(args:string[], signal?:AbortSignal):Promise<any>{if(signal?.aborted)throw Error('aborted');const p=execFile(this.python,[this.bridge,...args]);this.child=p;if(signal)signal.addEventListener('abort',()=>p.kill('SIGKILL'),{once:true});const out=await new Promise<string>((resolve,reject)=>{let s='';p.stdout?.on('data',d=>s+=d);p.once('error',reject);p.once('exit',(c)=>c===0?resolve(s.trim()):reject(Error(s||`bridge exit ${c}`)));});this.child=undefined;const j=JSON.parse(out);if(!j.ok)throw Error(j.error||'vision bridge failed');return j;}
   async observe(){const j=await this.call(['observe','--app',this.appName,'--out',this.image,'--launch']);this.metadata=j;return {capturedAt:new Date().toISOString(),title:j.windowTitle,url:'vision://'+this.appName,summary:`视觉窗口 ${this.appName}`,elements:[],textPreview:'',screenshotPath:this.image,imagePath:this.image,windowId:j.windowId,appName:j.appName,windowBounds:{x:j.x,y:j.y,width:j.width,height:j.height}};}
   async execute(action:AlphaPlan,signal?:AbortSignal){const j=await this.call(['act','--app',this.appName,'--window-id',String(this.metadata?.windowId||''),'--action-json',JSON.stringify(action),'--out',this.image],signal);this.metadata=j.postBounds;return {...(await this.observe()),screenshotPath:this.image,imagePath:this.image,windowId:j.postBounds.windowId,windowBounds:{x:j.postBounds.x,y:j.postBounds.y,width:j.postBounds.width,height:j.postBounds.height},postImagePath:j.postImagePath};}
