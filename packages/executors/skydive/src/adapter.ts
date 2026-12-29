@@ -19,6 +19,17 @@ export class SkydiveDesktopAdapter {
   this.whitelist.authorize('act',{line}); this.room = roomSessionId; this.epoch = epoch; this.lastStep = stepId; return this.options.runner.run(line);
  }
  stop() { this.whitelist.stop(); this.stopped = true; this.needsObserve = true; this.options.release?.releaseAll(); }
- async emergencyStop() { const started = performance.now(); if (this.child && !this.child.killed) this.child.kill('SIGKILL'); this.options.release?.releaseAll(); return performance.now()-started; }
+ async emergencyStop() {
+  const started = performance.now();
+  const child = this.child;
+  if (child && !child.killed) {
+   await new Promise<void>((resolve) => {
+    let settled = false; const done = () => { if (!settled) { settled = true; resolve(); } };
+    child.once('exit', done); child.kill('SIGKILL'); setTimeout(done, 1000).unref();
+   });
+  }
+  this.options.release?.releaseAll(); this.child = undefined;
+  return performance.now() - started;
+ }
  attachProcess(child: ChildProcess) { this.child = child; }
 }
