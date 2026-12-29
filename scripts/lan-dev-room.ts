@@ -1,13 +1,17 @@
 import { mkdtemp, mkdir, appendFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { startDemoServer } from '../apps/demo-app/dist/src/server.js';
-import { ControlPlaneServer } from '../packages/control-core/dist/src/server.js';
-import { HostDaemon, HostDaemonControlBridge } from '../packages/host-daemon/dist/src/index.js';
-import { createRoomServer } from '../apps/room-web/dist/src/server.js';
+import type { startDemoServer as StartDemoServer } from '../apps/demo-app/dist/src/server.js';
+import type { ControlPlaneServer as ControlPlaneServerType } from '../packages/control-core/dist/src/server.js';
+import type { HostDaemon as HostDaemonType, HostDaemonControlBridge as HostDaemonControlBridgeType } from '../packages/host-daemon/dist/src/index.js';
+import type { createRoomServer as CreateRoomServer } from '../apps/room-web/dist/src/server.js';
+const { startDemoServer } = await import(new URL('../../apps/demo-app/dist/src/server.js', import.meta.url).href) as { startDemoServer: typeof StartDemoServer };
+const { ControlPlaneServer } = await import(new URL('../../packages/control-core/dist/src/server.js', import.meta.url).href) as { ControlPlaneServer: typeof ControlPlaneServerType };
+const { HostDaemon, HostDaemonControlBridge } = await import(new URL('../../packages/host-daemon/dist/src/index.js', import.meta.url).href) as { HostDaemon: typeof HostDaemonType; HostDaemonControlBridge: typeof HostDaemonControlBridgeType };
+const { createRoomServer } = await import(new URL('../../apps/room-web/dist/src/server.js', import.meta.url).href) as { createRoomServer: typeof CreateRoomServer };
 
 export interface LanDevRoomOptions { host?: string; roomPort?: number; controlPort?: number; demoPort?: number; headless?: boolean; logFile?: string; smokeExit?: boolean; }
-export interface LanDevRoomHandle { room: ReturnType<typeof createRoomServer>; control: ControlPlaneServer; demo: Awaited<ReturnType<typeof startDemoServer>>; daemon: HostDaemon; bridge: HostDaemonControlBridge; roomId: string; roomSessionId: string; epoch: number; pairingCode: string; ownerSessionToken: string; inviteToken: string; logFile: string; close(): Promise<void>; }
+export interface LanDevRoomHandle { room: ReturnType<typeof createRoomServer>; control: InstanceType<typeof ControlPlaneServer>; demo: Awaited<ReturnType<typeof startDemoServer>>; daemon: InstanceType<typeof HostDaemon>; bridge: InstanceType<typeof HostDaemonControlBridge>; roomId: string; roomSessionId: string; epoch: number; pairingCode: string; ownerSessionToken: string; inviteToken: string; logFile: string; close(): Promise<void>; }
 
 async function eventLog(path: string, event: Record<string, unknown>): Promise<void> { await appendFile(path, JSON.stringify({at:new Date().toISOString(),...event})+'\n'); }
 export async function startLanDevRoom(options: LanDevRoomOptions = {}): Promise<LanDevRoomHandle> {
@@ -21,7 +25,7 @@ export async function startLanDevRoom(options: LanDevRoomOptions = {}): Promise<
   const daemon=new HostDaemon({dbPath:join(dir,'daemon.sqlite'),roomSessionId:paired.roomSessionId,initialEpoch:paired.epoch,workspaceUrl:demo.url,allowedDomains:['127.0.0.1','localhost'],headless:options.headless ?? true}); await daemon.start();
   const bridge=new HostDaemonControlBridge({daemon,wsUrl:control.wsUrl,daemonId:paired.deviceCredential.daemonId,roomId:paired.room.roomId,deviceCredentialToken:paired.deviceCredential.credentialToken}); await bridge.connect();
   const allowedOrigins=[`http://${host}:${options.roomPort ?? 14100}`,'http://127.0.0.1:'+String(options.roomPort ?? 14100),'http://localhost:'+String(options.roomPort ?? 14100)];
-  const room=createRoomServer({host,port:options.roomPort ?? 14100,controlCoreUrl:control.baseUrl,controlCoreToken:paired.ownerSessionToken,allowedOrigins}); const roomAddr=await room.start(); if ((options.roomPort ?? 14100)===0) { allowedOrigins.push(`http://${host}:${roomAddr.port}`,`http://127.0.0.1:${roomAddr.port}`,`http://localhost:${roomAddr.port}`); }
+  const room=createRoomServer({host,port:options.roomPort ?? 14100,controlCoreUrl:control.baseUrl,allowedOrigins}); const roomAddr=await room.start(); if ((options.roomPort ?? 14100)===0) { allowedOrigins.push(`http://${host}:${roomAddr.port}`,`http://127.0.0.1:${roomAddr.port}`,`http://localhost:${roomAddr.port}`); }
   await eventLog(logFile,{type:'stack.started',roomId:paired.room.roomId,roomSessionId:paired.roomSessionId,epoch:paired.epoch});
   const close=async()=>{await eventLog(logFile,{type:'stack.stopping'});await bridge.disconnect();await daemon.shutdown();await room.stop();await control.close();await demo.close();await rm(dir,{recursive:true,force:true});};
   return {room,control,demo,daemon,bridge,logFile,roomId:paired.room.roomId,roomSessionId:paired.roomSessionId,epoch:paired.epoch,pairingCode:pairing.code,ownerSessionToken:paired.ownerSessionToken,inviteToken:paired.inviteToken,close};
@@ -32,7 +36,7 @@ async function runSmoke(app: LanDevRoomHandle, logFile: string): Promise<Record<
   const addr = app.room.server.address() as { port: number };
   const proxy = `http://127.0.0.1:${addr.port}/api/proxy`;
   const json = async (url: string, init: RequestInit = {}) => {
-    const response = await fetch(url, { ...init, headers: { 'content-type': 'application/json', ...(init.headers ?? {}) } });
+    const response = await fetch(url, { ...init, headers: { 'content-type': 'application/json', authorization: `Bearer ${app.ownerSessionToken}`, ...(init.headers ?? {}) } });
     const data = await response.json() as any;
     if (!response.ok) throw new Error(`${response.status} ${JSON.stringify(data)}`);
     return data;

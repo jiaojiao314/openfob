@@ -3,12 +3,13 @@ import net from 'node:net';
 import tls from 'node:tls';
 import type { AddressInfo, Socket } from 'node:net';
 import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const publicDir = join(root, 'public');
+const publicDir = [join(root, 'public'), join(dirname(root), 'public')].find((candidate) => existsSync(candidate)) ?? join(root, 'public');
 
 type RoomOptions = {
   port?: number;

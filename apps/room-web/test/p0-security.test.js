@@ -26,3 +26,17 @@ test('unauthenticated websocket upgrade is rejected before upstream connection',
   const status = await new Promise((resolve) => { const s=net.connect(addr.port,'127.0.0.1',()=>s.write(`GET /ws HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`)); let d=''; s.on('data',b=>d+=b); s.on('close',()=>resolve(Number(d.split(' ')[1]))); });
   assert.equal(status,401); assert.equal(connections,0); await app.stop(); await new Promise((resolve) => upstream.close(resolve));
 });
+
+test('multi-user proxy passes each member authorization independently', async () => {
+  const seen = [];
+  const upstream = http.createServer((req, res) => { seen.push(req.headers.authorization); res.writeHead(200, {'content-type':'application/json'}); res.end('{}'); });
+  await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+  const app = createRoomServer({port:0, controlCoreUrl:`http://127.0.0.1:${upstream.address().port}`, allowedOrigins:['http://127.0.0.1:14100']});
+  const addr = await app.start();
+  for (const token of ['member-a-token', 'member-b-token']) {
+    const response = await fetch(`http://127.0.0.1:${addr.port}/api/proxy/health`, {headers:{authorization:`Bearer ${token}`}});
+    assert.equal(response.status, 200);
+  }
+  assert.deepEqual(seen, ['Bearer member-a-token', 'Bearer member-b-token']);
+  await app.stop(); await new Promise((resolve) => upstream.close(resolve));
+});
