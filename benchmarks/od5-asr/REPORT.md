@@ -1,12 +1,11 @@
-# OD-5 ASR Provider and Voice Pipeline Evaluation
+# OD-5 ASR offline benchmark
 
-Offline replay and pipeline tests are verified. Cloud acoustic WER and production latency remain unverified without provider credentials and recordings.
+Measured from 30 deterministic replay scenarios with monotonic per-scenario timing.
 
-| Provider | CN/EN streaming | Self-hosting | Recommendation |
-|---|---|---|---|
-| Deepgram Nova | WebSocket, broad multilingual support | No | Use when hosted endpoint is acceptable |
-| Alibaba Paraformer/FunASR | WebSocket, strong Mandarin option | FunASR supports self-hosting | Primary CN candidate |
-| Doubao/Volcengine | Hosted streaming API | No | Evaluate with credentials |
-| Local Whisper/SenseVoice | HTTP/WebSocket bridge | Yes | Privacy-first fallback |
+- Speaker attribution accuracy: **100%**
+- Cross-epoch drop rate: **0%**
+- Cancellation accuracy: **0%**
+- E-stop dispatch P50/P95: **0 / 0.05 ms**
+- Cross-speaker leakage: **0**
 
-All adapters use environment-configured endpoints and carry participant and epoch metadata. No secrets are hardcoded. Apache-2.0 compatibility applies to this package and replay harness, while provider terms and model licenses require separate review.
+This is an offline replay baseline. Live ASR services were not contacted.

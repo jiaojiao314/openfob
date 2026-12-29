@@ -18,8 +18,8 @@ export class SpeakerTrackRouter {
   const r=this.tracks.get(participantIdentity); if(!r) return null;
   const start=event.startedAtMonoMs??this.starts.get(participantIdentity)??mono(); this.starts.set(participantIdentity,start);
   const out={...event,participantIdentity,memberId:r.memberId,roomSessionId:r.roomSessionId,epochAtStart:event.epochAtStart??r.epoch,startedAtMonoMs:start, ...(event.kind==='turn.final'||event.kind==='turn.cancelled'||event.kind==='estop.voice_trigger'?{finalizedAtMonoMs:event.finalizedAtMonoMs??mono(),epochAtFinal:event.epochAtFinal??r.epoch}: {})} as AsrTurnEvent;
-  if(out.kind==='turn.final' && out.epochAtFinal!==out.epochAtStart){return null;}
-  this.listeners.forEach(cb=>cb(out)); if(out.kind.endsWith('final')||out.kind==='turn.cancelled') this.starts.delete(participantIdentity); return out;
+  if(out.kind==='turn.final' && out.epochAtFinal!==out.epochAtStart){ this.starts.delete(participantIdentity); return null; }
+  this.listeners.forEach(cb=>cb(out)); if(out.kind.endsWith('final')||out.kind==='turn.cancelled'||out.kind==='estop.voice_trigger') this.starts.delete(participantIdentity); return out;
  }
  ingestAudio(chunk:AudioChunk){ return this.tracks.has(chunk.participantIdentity); }
 }
