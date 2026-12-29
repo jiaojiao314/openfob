@@ -1,4 +1,5 @@
 import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
 import type { AddressInfo, Socket } from 'node:net';
@@ -19,6 +20,8 @@ type RoomOptions = {
   allowedOrigins?: string[];
   allowHostOrigin?: boolean;
   tlsRejectUnauthorized?: boolean;
+  tls?: { cert: string | Buffer; key: string | Buffer };
+  livekitUrl?: string;
   simulator?: RoomSimulator;
   liveRoom?: { roomId: string; roomSessionId: string; inviteToken: string; pairingCode?: string; demoAppUrl?: string; ownerToken?: string };
 };
@@ -72,10 +75,17 @@ export function createRoomServer(options: RoomOptions = {}) {
   const controlCoreToken = options.controlCoreToken || process.env.CONTROL_CORE_TOKEN;
   const host = options.host || process.env.HOST || '127.0.0.1';
   let boundPort = options.port ?? (process.env.PORT ? Number(process.env.PORT) : 14100);
-  const server = http.createServer(async (req,res) => {
+  const server = options.tls
+    ? https.createServer({ cert: options.tls.cert, key: options.tls.key }, async (req,res) => {
+    await handleRequest(req, res);
+  })
+    : http.createServer(async (req,res) => {
+    await handleRequest(req, res);
+  });
+  async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
     const u = new URL(req.url||'/',`http://${req.headers.host||'localhost'}`);
     if (u.pathname === '/api/config' && req.method === 'GET') {
-      return json(res, 200, controlCoreUrl ? { mode: 'live', roomId: options.liveRoom?.roomId ?? null, roomSessionId: options.liveRoom?.roomSessionId ?? null, inviteToken: options.liveRoom?.inviteToken ?? null, pairingCode: options.liveRoom?.pairingCode ?? null, hasDemoRollback: Boolean(options.liveRoom?.demoAppUrl) } : { mode: 'demo' });
+      return json(res, 200, controlCoreUrl ? { mode: 'live', roomId: options.liveRoom?.roomId ?? null, roomSessionId: options.liveRoom?.roomSessionId ?? null, inviteToken: options.liveRoom?.inviteToken ?? null, pairingCode: options.liveRoom?.pairingCode ?? null, hasDemoRollback: Boolean(options.liveRoom?.demoAppUrl), livekitEnabled: Boolean(options.livekitUrl), livekitPath: '/livekit' } : { mode: 'demo', livekitEnabled: Boolean(options.livekitUrl), livekitPath: '/livekit' });
     }
     if (u.pathname === '/api/demo/rollback' && req.method === 'POST' && controlCoreUrl && options.liveRoom?.demoAppUrl && options.liveRoom.roomId) {
       const bearer = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7).trim() : '';
@@ -124,10 +134,32 @@ export function createRoomServer(options: RoomOptions = {}) {
     if(req.method==='GET'&&(u.pathname==='/'||u.pathname==='/index.html')){res.writeHead(200,{'content-type':'text/html; charset=utf-8'});return res.end(await readFile(join(publicDir,'index.html')));}
     if(req.method==='GET'&&u.pathname==='/app.js'){res.writeHead(200,{'content-type':'text/javascript; charset=utf-8'});return res.end(await readFile(join(publicDir,'app.js')));}
     if(req.method==='GET'&&u.pathname==='/styles.css'){res.writeHead(200,{'content-type':'text/css; charset=utf-8'});return res.end(await readFile(join(publicDir,'styles.css')));}
+    if (options.livekitUrl && u.pathname.startsWith('/livekit')) {
+      try {
+        const target = new URL(u.pathname.slice('/livekit'.length) || '/', options.livekitUrl); target.search = u.search;
+        const upstream = await fetch(target, { method: req.method, headers: req.headers as Record<string,string>, body: ['GET','HEAD'].includes(req.method || 'GET') ? undefined : req });
+        res.writeHead(upstream.status, Object.fromEntries(upstream.headers.entries()));
+        if (upstream.body) { for await (const chunk of upstream.body as any) res.write(chunk); }
+        return res.end();
+      } catch (e) { return json(res, 502, { error: String(e) }); }
+    }
+    if(req.method==='GET'&&u.pathname==='/vendor/livekit-client.umd.js'){
+      const candidates=[join(publicDir,'vendor','livekit-client.umd.js'),join(root,'vendor','livekit-client.umd.js')];
+      const file=candidates.find((x)=>existsSync(x)); if(file){res.writeHead(200,{'content-type':'application/javascript; charset=utf-8'});return res.end(await readFile(file));}
+    }
     res.writeHead(404);res.end('Not found');
-  });
+  }
   server.on('upgrade',(req,clientSocket,head)=>{
     const requestUrl = new URL(req.url||'/',`http://${req.headers.host||'localhost'}`);
+    if (options.livekitUrl && requestUrl.pathname.startsWith('/livekit')) {
+      if (!originAllowed(req, options, boundPort)) return rejectUpgrade(clientSocket,403);
+      const upstream = new URL(options.livekitUrl); const secure = upstream.protocol === 'https:' || upstream.protocol === 'wss:'; const port = Number(upstream.port) || (secure ? 443 : 80);
+      const path = requestUrl.pathname.slice('/livekit'.length) || '/';
+      const socket = secure ? tls.connect({ host: upstream.hostname, port, servername: upstream.hostname, rejectUnauthorized: options.tlsRejectUnauthorized ?? true }) : net.connect(port, upstream.hostname);
+      const headers = Object.entries(req.headers).filter(([k]) => k !== 'host').map(([k,v]) => `${k}: ${Array.isArray(v)?v.join(', '):v ?? ''}`).join('\r\n');
+      socket.once('connect', () => { socket.write(`GET ${path}${requestUrl.search} HTTP/1.1\r\nHost: ${upstream.host}\r\n${headers}\r\n\r\n`); if (head.length) socket.write(head); clientSocket.pipe(socket); socket.pipe(clientSocket); });
+      socket.on('error', () => { if (!clientSocket.destroyed) clientSocket.destroy(); }); return;
+    }
     if(!controlCoreUrl || !(requestUrl.pathname==='/ws'||requestUrl.pathname==='/api/proxy/ws')) { clientSocket.destroy(); return; }
     if(!originAllowed(req,options,boundPort)) return rejectUpgrade(clientSocket,403);
     const token=requestUrl.searchParams.get('token')?.trim();

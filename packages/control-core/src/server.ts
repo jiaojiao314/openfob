@@ -9,6 +9,7 @@ import {
   type TrackASemanticIntent,
 } from '@openfob/model-gateway';
 import { ControlCoreEngine, type ControlCoreOptions } from './room-engine.js';
+import { LiveKitRoomAdapter } from './livekit.js';
 import {
   ControlCoreError,
   type ControlBroadcastEvent,
@@ -30,6 +31,9 @@ import {
 export interface ControlPlaneServerOptions extends ControlCoreOptions {
   host?: string;
   port?: number;
+  livekitApiKey?: string;
+  livekitApiSecret?: string;
+  livekitUrl?: string;
 }
 
 interface DaemonSocketMeta {
@@ -135,7 +139,14 @@ export class ControlPlaneServer {
   private boundPort = 0;
 
   constructor(options: ControlPlaneServerOptions) {
-    this.engine = new ControlCoreEngine(options);
+    this.engine = new ControlCoreEngine({
+      ...options,
+      livekit: options.livekit ?? new LiveKitRoomAdapter({
+        apiKey: options.livekitApiKey,
+        apiSecret: options.livekitApiSecret,
+        livekitUrl: options.livekitUrl,
+      }),
+    });
     this.host = options.host ?? '127.0.0.1';
     this.requestedPort = options.port ?? 0;
 
@@ -1198,6 +1209,23 @@ export class ControlPlaneServer {
           memberId: member.memberId,
         });
         sendJson(res, 200, token);
+        return;
+      }
+
+      if (method === 'POST' && subpath === '/livekit-token') {
+        const token = await this.engine.mintLiveKitTokenForMember({
+          roomId,
+          memberId: member.memberId,
+        });
+        sendJson(res, 200, {
+          token: token.jwt,
+          roomName: token.roomName,
+          identity: token.identity,
+          role: token.kind,
+          admitted: member.admitted,
+          canShareScreen: token.canPublishScreen,
+          livekitPath: '/livekit',
+        });
         return;
       }
 
