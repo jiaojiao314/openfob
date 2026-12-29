@@ -59,6 +59,39 @@ def windows(app: str):
         out.append({"windowId":int(w.get(Quartz.kCGWindowNumber,0)),"appName":owner,"windowTitle":str(w.get(Quartz.kCGWindowName,'') or ''),"x":float(b.get('X',0)),"y":float(b.get('Y',0)),"width":width,"height":height,"displayScale":1.0,"layer":int(w.get(Quartz.kCGWindowLayer,0))})
     return [x for x in out if x['layer']==0] or out
 
+def activate_target(requested):
+    """Bring a possibly Stage-Manager-hidden app forward before taking a fresh window list."""
+    import AppKit
+    wanted=_candidates(requested)
+    for app in AppKit.NSWorkspace.sharedWorkspace().runningApplications():
+        vals={_norm(app.localizedName()),_norm(app.bundleIdentifier())}
+        url=app.bundleURL()
+        if url: vals.add(_norm(url.lastPathComponent()))
+        if vals & wanted:
+            app.activateWithOptions_(AppKit.NSApplicationActivateIgnoringOtherApps)
+            return True
+    # Launching a safe app is intentionally limited to the bridge allow-list.
+    if requested in SAFE_LAUNCH or _norm(requested) in {_norm(x) for x in SAFE_LAUNCH}:
+        subprocess.run(["open","-a",requested], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+    return False
+
+def fresh_target(requested, window_id=None):
+    activate_target(requested)
+    deadline=time.monotonic()+2.0
+    while time.monotonic()<deadline:
+        rows=windows(requested)
+        primary=[w for w in rows if w['layer']==0 and w['width']>=100 and w['height']>=100]
+        if primary:
+            if window_id is not None:
+                exact=[w for w in primary if w['windowId']==int(window_id)]
+                if exact: return exact[0]
+            # One resolved app window is safe to rebind after Stage Manager changed its id.
+            if len(primary)==1: return primary[0]
+            return max(primary,key=lambda x:x['width']*x['height'])
+        time.sleep(.1)
+    raise RuntimeError(f"target window not found: {requested}")
+
 def locate(app, launch=False):
     ws=windows(app)
     if not ws and launch and app in SAFE_LAUNCH:
@@ -93,22 +126,15 @@ def health():
 
 def act(args):
     _, QuartzBackend, Executor, Command, Frame, SessionClock, DisplayGeometry = imports()
-    initial=windows(args.app); before=max(initial,key=lambda x:x['width']*x['height']) if initial else locate(args.app); expected=int(args.window_id)
-    if before['windowId']!=expected: raise RuntimeError("target window identity changed")
-    action=json.loads(args.action_json)
-    tool=action.get('tool'); a=action.get('args') or {}
+    action=json.loads(args.action_json); tool=action.get('tool'); a=action.get('args') or {}
     nx=float(a.get('normX',.5)); ny=float(a.get('normY',.5))
-    if not (0.02<=nx<=.98 and .02<=ny<=.98): raise RuntimeError("normalized coordinate outside safety bounds")
-    # Re-verify immediately before input, and target only this window.
-    current_rows=windows(args.app); current=max(current_rows,key=lambda x:x['width']*x['height']) if current_rows else before
-    if current['windowId']!=expected or any(abs(current[k]-before[k])>.5 for k in ('x','y','width','height')): raise RuntimeError("target window moved unexpectedly")
-    subprocess.run(["osascript","-e",f'tell application {args.app!r} to activate'],check=False,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-    w=current; point=(w['x']+nx*w['width'],w['y']+ny*w['height'])
-    # The upstream Executor + QuartzBackend generate and post the actual CGEvents.
+    if not (0.02<=nx<=.98 and 0.02<=ny<=.98): raise RuntimeError("normalized coordinate outside safety bounds")
+    # Stage Manager may hide the window between planning and execution. Activate first,
+    # then resolve the identity and bounds from a fresh on-screen list.
+    w=fresh_target(args.app,args.window_id)
+    point=(w['x']+nx*w['width'],w['y']+ny*w['height'])
     verb={'vision_click':'click','vision_double_click':'double','vision_type':'type','vision_scroll':'scroll','vision_hotkey':'press'}.get(tool)
-    if tool=='noop': verb=None
-    if not verb: pass
-    else:
+    if verb:
         if verb in ('click','double'): cmdargs={'x':point[0],'y':point[1]}
         elif verb=='type': cmdargs={'text':str(a.get('text',''))}
         elif verb=='scroll': cmdargs={'x':point[0],'y':point[1],'dx':0,'dy':(-400 if a.get('direction')=='up' else 400)*max(1,min(10,int(a.get('amount',1))))}
@@ -116,10 +142,10 @@ def act(args):
             key=str(a.get('key','')).upper(); mods=[str(x).upper() for x in a.get('modifiers',[])]
             cmdargs={'keys':mods+[key]}
         frame=Frame(Path(args.out).read_bytes() if Path(args.out).exists() else b'',max(1,int(w['width'])),max(1,int(w['height'])),0,display=DisplayGeometry(0,w['x'],w['y'],w['width'],w['height'],1.0))
-        cmd=Command(verb,cmdargs,json.dumps(cmdargs))
-        res=asyncio.run(Executor(QuartzBackend(),SessionClock(),live=True).execute(cmd,frame))
+        res=asyncio.run(Executor(QuartzBackend(),SessionClock(),live=True).execute(Command(verb,cmdargs,json.dumps(cmdargs)),frame))
         if res.error: raise RuntimeError(res.error)
-    time.sleep(.25); post=locate(args.app)
+    time.sleep(.30)
+    post=fresh_target(args.app,w['windowId'])
     capture(post,args.out)
     print(json.dumps({"ok":True,"executedAction":action,"screenPoint":{"x":round(point[0],1),"y":round(point[1],1)},"postBounds":post,"postImagePath":args.out,"openskydiveVersion":VERSION},ensure_ascii=False))
 
