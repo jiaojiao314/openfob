@@ -2,43 +2,27 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
-export type ExecutorMode = 'browser' | 'desktop';
-export type AlphaPlan = { summaryZh: string; riskLevel: 'L1'|'L2'; tool: string; args: Record<string, unknown>; reasonZh?: string };
-export type PlannerInput = { utterance: string; executorMode: ExecutorMode; observation: unknown };
-const browserTools = new Set(['navigate','click','fill','scroll','press_key','noop']);
-const desktopTools = new Set(['set_text','append_text','replace_text','clear_text','noop']);
-const destructive = /(删除|清空|支付|付款|下单|提交|发布|保存|发送|上传|下载|注销|退出|设置|系统|delete|payment|publish|send|upload|download|system)/i;
-function guard(plan: AlphaPlan, mode: ExecutorMode): AlphaPlan {
-  const valid = typeof plan.summaryZh==='string' && (plan.riskLevel==='L1'||plan.riskLevel==='L2') && typeof plan.tool==='string' && plan.args && typeof plan.args==='object';
-  if (!valid) throw new Error('planner output JSON schema invalid');
-  if (plan.tool.startsWith(`${mode}.`) || plan.tool.startsWith(`${mode}=`)) plan.tool = plan.tool.slice(mode.length + 1);
-  if (!(mode==='browser'?browserTools:desktopTools).has(plan.tool)) throw new Error(`tool not allowed: ${plan.tool}`);
-  if (mode==='browser' && plan.tool==='navigate' && (typeof plan.args.url!=='string' || !/^https?:\/\//i.test(plan.args.url))) plan.riskLevel='L2';
-  const haystack = `${plan.summaryZh} ${plan.reasonZh??''} ${JSON.stringify(plan.args)}`;
-  if (destructive.test(haystack)) plan.riskLevel='L2';
-  return plan;
+export type ExecutorMode = 'browser'|'desktop'|'vision';
+export type VisionTool='vision_click'|'vision_double_click'|'vision_type'|'vision_scroll'|'vision_hotkey'|'noop';
+export type AlphaPlan={summaryZh:string;riskLevel:'L1'|'L2';tool:string;args:Record<string,unknown>;targetLabelZh?:string;confidence?:number;reasonZh?:string};
+export type PlannerInput={utterance:string;executorMode:ExecutorMode;observation:any};
+const browserTools=new Set(['navigate','click','fill','scroll','press_key','noop']); const desktopTools=new Set(['set_text','append_text','replace_text','clear_text','noop']); const visionTools=new Set<VisionTool>(['vision_click','vision_double_click','vision_type','vision_scroll','vision_hotkey','noop']);
+const destructive=/(删除|清空|支付|付款|下单|提交|发布|保存|发送|上传|下载|注销|退出|设置|系统|delete|payment|publish|send|upload|download|system|关闭)/i;
+const dangerousHotkey=/(cmd\s*\+\s*(q|w|delete)|command\s*\+\s*(q|w|delete)|ctrl\s*\+\s*(alt\s*\+\s*)?delete)/i;
+function guard(plan:AlphaPlan,mode:ExecutorMode):AlphaPlan {
+ if(!plan||typeof plan.summaryZh!=='string'||!['L1','L2'].includes(plan.riskLevel)||typeof plan.tool!=='string'||!plan.args||typeof plan.args!=='object')throw Error('planner output JSON schema invalid');
+ const allowed=mode==='browser'?browserTools:mode==='desktop'?desktopTools:visionTools; if(!allowed.has(plan.tool as any))throw Error(`tool not allowed: ${plan.tool}`);
+ if(mode==='vision'&&plan.tool!=='noop') { const a=plan.args as any; if(['vision_click','vision_double_click','vision_scroll'].includes(plan.tool)&&(!Number.isFinite(a.normX)||!Number.isFinite(a.normY)||a.normX<.02||a.normX>.98||a.normY<.02||a.normY>.98))throw Error('vision coordinate outside safety bounds'); if(plan.tool==='vision_hotkey'&&dangerousHotkey.test(`${a.modifiers||''}+${a.key||''}`))plan.riskLevel='L2'; if(typeof plan.confidence==='number'&&plan.confidence<.6)plan.riskLevel='L2'; }
+ const hay=`${plan.summaryZh} ${plan.reasonZh||''} ${JSON.stringify(plan.args)}`; if(destructive.test(hay))plan.riskLevel='L2';
+ return plan;
 }
-function parse(raw: string, mode: ExecutorMode): AlphaPlan { const start=raw.indexOf('{'), end=raw.lastIndexOf('}'); if(start<0||end<start) throw new Error('planner returned no JSON'); return guard(JSON.parse(raw.slice(start,end+1)),mode); }
-export interface Planner { readonly provider:string; readonly model:string; plan(input:PlannerInput, signal?:AbortSignal):Promise<AlphaPlan>; }
-export class CodexLocalPlanner implements Planner {
- readonly provider='codex-local'; readonly model='Codex (本地)';
-  lastMode: 'fast'|'default' = 'fast';
- async plan(input:PlannerInput, signal?:AbortSignal):Promise<AlphaPlan>{
-  const dir=await mkdtemp(join(tmpdir(),'openfob-plan-')); const out=join(dir,'result.json');
-  const prompt=`你是OpenFob严格安全规划器。仅输出单个JSON对象，不要markdown。输入：${JSON.stringify(input)}。允许工具 browser=${[...browserTools]} desktop=${[...desktopTools]}。输出字段 summaryZh,riskLevel(L1/L2),tool,args,可选reasonZh。任何破坏性、支付、发布、删除、发送、系统设置或非http导航必须L2。`;
-  const runOnce = (fast:boolean) => new Promise<void>((resolve,reject)=>{
-   const args=['exec','--ephemeral','--skip-git-repo-check','--sandbox','read-only',...(fast?['-c','service_tier="fast"']:[]),'--output-last-message',out,prompt];
-   const child=spawn('/Users/macmini_ai-agent/.npm-global/bin/codex',args,{stdio:'ignore'}); let timer:NodeJS.Timeout|undefined;
-   const abort=()=>{child.kill('SIGKILL');reject(new Error('planner aborted'));}; if(signal?.aborted)return abort(); signal?.addEventListener('abort',abort,{once:true});
-   timer=setTimeout(()=>{child.kill('SIGKILL');reject(new Error('planner timeout'));},30000); child.once('error',reject); child.once('exit',code=>{if(timer)clearTimeout(timer); code===0?resolve():reject(new Error(`planner exit ${code}`));});
-  });
-  try { try { await runOnce(true); this.lastMode='fast'; } catch (e) { if(signal?.aborted)throw e; this.lastMode='default'; await runOnce(false); } return parse(await readFile(out,'utf8'),input.executorMode); } finally { await rm(dir,{recursive:true,force:true}); }
- }
+function parse(raw:string,mode:ExecutorMode):AlphaPlan{const s=raw.indexOf('{'),e=raw.lastIndexOf('}');if(s<0||e<s)throw Error('planner returned no JSON');return guard(JSON.parse(raw.slice(s,e+1)),mode);}
+export interface Planner{readonly provider:string;readonly model:string;plan(input:PlannerInput,signal?:AbortSignal):Promise<AlphaPlan>}
+export class CodexVisionPlanner implements Planner { readonly provider='codex-vision'; readonly model='Codex (本地视觉)';
+ async plan(input:PlannerInput,signal?:AbortSignal){const dir=await mkdtemp(join(tmpdir(),'openfob-vision-'));const out=join(dir,'result.json');const image=input.observation?.screenshotPath||input.observation?.imagePath; if(!image)throw Error('vision screenshotPath required'); const prompt=`你是OpenFob视觉桌面安全规划器。仅输出JSON对象。用户指令：${input.utterance}。允许tool为 vision_click,vision_double_click,vision_type,vision_scroll,vision_hotkey,noop。点击类args必须包含normX,normY且范围0.02至0.98。输出summaryZh,riskLevel(L1/L2),tool,args,targetLabelZh,confidence,reasonZh。破坏性操作或低于0.6置信度必须L2。`;
+ await new Promise<void>((resolve,reject)=>{const c=spawn('/Users/macmini_ai-agent/.npm-global/bin/codex',['exec','--ephemeral','--skip-git-repo-check','--sandbox','read-only','-c','service_tier="fast"','-i',image,'--output-last-message',out,'-'],{stdio:['pipe','ignore','ignore']});let done=false;const finish=(e?:Error)=>{if(done)return;done=true;clearTimeout(timer);if(e){c.kill('SIGKILL');reject(e)}else resolve()};const timer=setTimeout(()=>finish(Error('planner timeout')),35000);if(signal?.aborted)return finish(Error('planner aborted'));signal?.addEventListener('abort',()=>finish(Error('planner aborted')),{once:true});c.stdin.end(prompt);c.once('error',finish);c.once('exit',code=>code===0?finish():finish(Error(`planner exit ${code}`)));});try{return parse(await readFile(out,'utf8'),'vision')}finally{await rm(dir,{recursive:true,force:true})}}
 }
-export class OpenAICompatiblePlanner implements Planner {
- readonly provider='openai-compatible'; readonly model:string; constructor(private baseUrl=process.env.OPENFOB_AI_BASE_URL!, private apiKey=process.env.OPENFOB_AI_API_KEY!, model=process.env.OPENFOB_AI_MODEL||'qwen3.6'){this.model=model;}
- async plan(input:PlannerInput, signal?:AbortSignal):Promise<AlphaPlan>{ const r=await fetch(`${this.baseUrl.replace(/\/$/,'')}/chat/completions`,{method:'POST',headers:{'content-type':'application/json',authorization:`Bearer ${this.apiKey}`},body:JSON.stringify({model:this.model,temperature:0,messages:[{role:'user',content:`仅输出JSON。${JSON.stringify(input)}`}]}),signal}); if(!r.ok)throw new Error(`planner HTTP ${r.status}`); const j=await r.json() as any; return parse(j.choices?.[0]?.message?.content||'',input.executorMode); }
-}
-export function createAlphaPlanner(): Planner { return process.env.OPENFOB_AI_BASE_URL&&process.env.OPENFOB_AI_API_KEY?new OpenAICompatiblePlanner():new CodexLocalPlanner(); }
-export { guard as validateAlphaPlan };
+export class CodexLocalPlanner implements Planner { readonly provider='codex-local';readonly model='Codex (本地)'; lastMode:'fast'|'default'='fast'; async plan(input:PlannerInput,signal?:AbortSignal){if(input.executorMode==='vision')return new CodexVisionPlanner().plan(input,signal);const dir=await mkdtemp(join(tmpdir(),'openfob-plan-'));const out=join(dir,'result.json');const prompt=`你是OpenFob严格安全规划器。仅输出JSON对象。输入：${JSON.stringify(input)}。允许工具 browser=${[...browserTools]} desktop=${[...desktopTools]}。字段summaryZh,riskLevel,tool,args,reasonZh。破坏性操作必须L2。`;const run=()=>new Promise<void>((resolve,reject)=>{const c=spawn('/Users/macmini_ai-agent/.npm-global/bin/codex',['exec','--ephemeral','--skip-git-repo-check','--sandbox','read-only','-c','service_tier="fast"','--output-last-message',out,'-'],{stdio:['pipe','ignore','ignore']});const t=setTimeout(()=>{c.kill('SIGKILL');reject(Error('planner timeout'))},30000);if(signal?.aborted){c.kill('SIGKILL');return reject(Error('planner aborted'))}c.stdin.end(prompt);c.once('error',reject);c.once('exit',code=>{clearTimeout(t);code===0?resolve():reject(Error(`planner exit ${code}`))})});try{await run();return parse(await readFile(out,'utf8'),input.executorMode)}finally{await rm(dir,{recursive:true,force:true})}} }
+export class OpenAICompatiblePlanner implements Planner {readonly provider='openai-compatible';readonly model:string;constructor(private baseUrl=process.env.OPENFOB_VLM_BASE_URL||process.env.OPENFOB_AI_BASE_URL!,private apiKey=process.env.OPENFOB_VLM_API_KEY||process.env.OPENFOB_AI_API_KEY!,model=process.env.OPENFOB_VLM_MODEL||process.env.OPENFOB_AI_MODEL||'qwen3.6'){this.model=model}async plan(input:PlannerInput,signal?:AbortSignal){const image=input.observation?.screenshotPath;const content:any[]=[{type:'text',text:`仅输出JSON。${JSON.stringify(input)}`}];if(image)content.push({type:'image_url',image_url:{url:`data:image/png;base64,${await readFile(image,'base64')}`}});const r=await fetch(`${this.baseUrl.replace(/\/$/,'')}/chat/completions`,{method:'POST',headers:{'content-type':'application/json',authorization:`Bearer ${this.apiKey}`},body:JSON.stringify({model:this.model,temperature:0,messages:[{role:'user',content}]}),signal});if(!r.ok)throw Error(`planner HTTP ${r.status}`);const j:any=await r.json();return parse(j.choices?.[0]?.message?.content||'','vision')}}
+export function createAlphaPlanner():Planner{return process.env.OPENFOB_VLM_BASE_URL&&process.env.OPENFOB_VLM_API_KEY?new OpenAICompatiblePlanner():process.env.OPENFOB_AI_BASE_URL&&process.env.OPENFOB_AI_API_KEY?new OpenAICompatiblePlanner():new CodexLocalPlanner()}
+export {guard as validateAlphaPlan};
