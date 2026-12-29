@@ -1103,6 +1103,21 @@ export class ControlPlaneServer {
         return;
       }
 
+      if (method === 'POST' && subpath === '/mode') {
+        const requested = String(body.mode ?? '');
+        if (requested !== 'observing' && requested !== 'directed' && requested !== 'discussing') {
+          throw new ControlCoreError('INVALID_ROOM_MODE', 'Room mode must be observing, directed, or discussing.');
+        }
+        const result = this.engine.setRoomMode({
+          roomId,
+          roomSessionId: String(body.roomSessionId ?? ''),
+          actorMemberId: member.memberId,
+          mode: requested as Exclude<RoomMode, 'host_transfer_pending'>,
+        });
+        sendJson(res, 200, result);
+        return;
+      }
+
       if (method === 'POST' && subpath === '/grant') {
         const result = this.engine.grantCommand({
           roomId,
