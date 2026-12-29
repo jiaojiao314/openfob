@@ -8,6 +8,9 @@ import { existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import { DomesticAsrClient } from '@openfob/voice-asr';
+import { createAlphaPlanner, type AlphaPlan, type ExecutorMode } from '@openfob/model-gateway';
+import { createAlphaExecutor, type AlphaExecutor, type AlphaObservation } from './alpha-controller.js';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const publicDir = [join(root, 'public'), join(dirname(root), 'public')].find((candidate) => existsSync(candidate)) ?? join(root, 'public');
@@ -22,6 +25,7 @@ type RoomOptions = {
   tlsRejectUnauthorized?: boolean;
   tls?: { cert: string | Buffer; key: string | Buffer };
   livekitUrl?: string;
+  asrUrl?: string;
   simulator?: RoomSimulator;
   liveRoom?: { roomId: string; roomSessionId: string; inviteToken: string; pairingCode?: string; demoAppUrl?: string; ownerToken?: string };
 };
@@ -51,6 +55,8 @@ export class RoomSimulator {
   decide(id:string,status:string): unknown { const p=this.proposals.find(x=>x.proposalId===id);if(!p)throw Error('proposal not found');if(p.epoch!==this.room.epoch){p.status='invalidated';throw Error('proposal epoch is stale');}p.status=status;this.room.taskState=status==='approved'?'executing':'idle';this.event('proposal.'+status,`${status} ${p.intent}`,'host-p');return p; }
 }
 
+async function rawBody(req: http.IncomingMessage): Promise<Buffer> { const chunks:Buffer[]=[]; for await (const c of req) chunks.push(Buffer.isBuffer(c)?c:Buffer.from(c)); return Buffer.concat(chunks); }
+
 function originAllowed(req: http.IncomingMessage, options: RoomOptions, port: number): boolean {
   const origin = req.headers.origin;
   if (!origin) return true;
@@ -75,6 +81,8 @@ export function createRoomServer(options: RoomOptions = {}) {
   const controlCoreToken = options.controlCoreToken || process.env.CONTROL_CORE_TOKEN;
   const host = options.host || process.env.HOST || '127.0.0.1';
   let boundPort = options.port ?? (process.env.PORT ? Number(process.env.PORT) : 14100);
+  let executorMode:ExecutorMode='browser'; let alphaExecutor:AlphaExecutor=createAlphaExecutor('browser', options.liveRoom?.demoAppUrl); let alphaObservation:AlphaObservation|undefined; const planner=createAlphaPlanner();
+  const pendingProposals:Array<any>=[]; const alphaHistory:Array<any>=[]; let alphaTarget={url:options.liveRoom?.demoAppUrl||'http://127.0.0.1:14100/',appName:'TextEdit',windowTitle:''};
   const server = options.tls
     ? https.createServer({ cert: options.tls.cert, key: options.tls.key }, async (req,res) => {
     await handleRequest(req, res);
@@ -85,7 +93,19 @@ export function createRoomServer(options: RoomOptions = {}) {
   async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
     const u = new URL(req.url||'/',`http://${req.headers.host||'localhost'}`);
     if (u.pathname === '/api/config' && req.method === 'GET') {
-      return json(res, 200, controlCoreUrl ? { mode: 'live', roomId: options.liveRoom?.roomId ?? null, roomSessionId: options.liveRoom?.roomSessionId ?? null, inviteToken: options.liveRoom?.inviteToken ?? null, pairingCode: options.liveRoom?.pairingCode ?? null, hasDemoRollback: Boolean(options.liveRoom?.demoAppUrl), livekitEnabled: Boolean(options.livekitUrl), livekitPath: '/livekit' } : { mode: 'demo', livekitEnabled: Boolean(options.livekitUrl), livekitPath: '/livekit' });
+      const base = controlCoreUrl ? { mode: 'live', roomId: options.liveRoom?.roomId ?? null, roomSessionId: options.liveRoom?.roomSessionId ?? null, inviteToken: options.liveRoom?.inviteToken ?? null, pairingCode: options.liveRoom?.pairingCode ?? null, hasDemoRollback: Boolean(options.liveRoom?.demoAppUrl), livekitEnabled: Boolean(options.livekitUrl), livekitPath: '/livekit' } : { mode: 'demo', livekitEnabled: Boolean(options.livekitUrl), livekitPath: '/livekit' };
+      return json(res, 200, {...base, alphaEnabled:true, plannerName: process.env.OPENFOB_AI_BASE_URL ? (process.env.OPENFOB_AI_MODEL || 'OpenAI Compatible') : '本地 ChatGPT (Codex)', asrUrl: options.asrUrl || process.env.OPENFOB_ASR_URL || 'ws://219.151.181.20:9899/ws/asr'});
+    }
+    if (u.pathname === '/api/alpha/state' && req.method === 'GET') { const bearer=req.headers.authorization?.startsWith('Bearer '); if(!bearer)return json(res,401,{ok:false,message:'需要成员令牌'}); if(!alphaObservation)try{alphaObservation=await alphaExecutor.observe()}catch{}; return json(res,200,{ok:true,executorMode,target:{...alphaTarget,status:'ready'},observation:alphaObservation||null,planner:{provider:planner.provider,model:planner.model},asr:{endpoint:options.asrUrl||process.env.OPENFOB_ASR_URL||'ws://219.151.181.20:9899/ws/asr',lastStatus:'idle'},pendingProposals,history:alphaHistory}); }
+    if (u.pathname === '/api/alpha/target' && req.method === 'POST') { const bearer=req.headers.authorization?.startsWith('Bearer '); if(!bearer)return json(res,401,{ok:false,message:'需要Owner令牌'}); const d=await body(req); if(d.executorMode!=='browser'&&d.executorMode!=='desktop')return json(res,400,{ok:false,message:'executorMode无效'}); await alphaExecutor.close?.(); executorMode=d.executorMode as ExecutorMode; alphaTarget={url:String(d.url||alphaTarget.url),appName:String(d.appName||'TextEdit'),windowTitle:''}; alphaExecutor=createAlphaExecutor(executorMode,alphaTarget.url); alphaObservation=await alphaExecutor.observe(); return json(res,200,{ok:true,state:{executorMode,target:alphaTarget,observation:alphaObservation,pendingProposals,history:alphaHistory}}); }
+    if (u.pathname === '/api/alpha/observe' && req.method === 'POST') { if(!req.headers.authorization?.startsWith('Bearer '))return json(res,401,{ok:false,message:'需要成员令牌'}); alphaObservation=await alphaExecutor.observe(); return json(res,200,{ok:true,observation:alphaObservation,state:{executorMode,target:alphaTarget,pendingProposals,history:alphaHistory}}); }
+    if (u.pathname === '/api/alpha/command' && req.method === 'POST') { if(!req.headers.authorization?.startsWith('Bearer '))return json(res,401,{ok:false,message:'需要成员令牌'}); const d=await body(req); if(!alphaObservation)alphaObservation=await alphaExecutor.observe(); let plan:AlphaPlan; try{plan=await planner.plan({utterance:String(d.utterance||''),executorMode,observation:alphaObservation});}catch(e){return json(res,422,{ok:false,message:'规划失败',hint:String(e)});} if(d.mode==='discuss'||plan.riskLevel==='L2'){const proposal={proposalId:randomUUID(),plan,epoch:sim.room.epoch,status:'pending'};pendingProposals.push(proposal);return json(res,200,{ok:true,outcome:'proposed',proposal,state:{executorMode,target:alphaTarget,observation:alphaObservation,pendingProposals,history:alphaHistory}});} const result=await alphaExecutor.execute(plan);alphaObservation=result as AlphaObservation;alphaHistory.push({at:now(),utterance:d.utterance,plan});return json(res,200,{ok:true,outcome:'executed',plan,result,state:{executorMode,target:alphaTarget,observation:alphaObservation,pendingProposals,history:alphaHistory}}); }
+    const alphaDecision=u.pathname.match(/^\/api\/alpha\/proposals\/([^/]+)\/decide$/); if(alphaDecision&&req.method==='POST'){if(!req.headers.authorization?.startsWith('Bearer '))return json(res,401,{ok:false,message:'需要Owner令牌'});const d=await body(req);const p=pendingProposals.find(x=>x.proposalId===alphaDecision[1]);if(!p)return json(res,404,{ok:false,message:'提案不存在'});if(p.epoch!==sim.room.epoch)return json(res,409,{ok:false,message:'提案已过期'});if(d.decision==='reject'){p.status='rejected';return json(res,200,{ok:true,state:{pendingProposals,history:alphaHistory}});}const result=await alphaExecutor.execute(p.plan);alphaObservation=result as AlphaObservation;p.status='approved';alphaHistory.push({at:now(),plan:p.plan});return json(res,200,{ok:true,result,state:{executorMode,target:alphaTarget,observation:alphaObservation,pendingProposals,history:alphaHistory}});}
+    if (u.pathname === '/api/asr/transcribe' && req.method === 'POST') {
+      if (!originAllowed(req, options, boundPort)) return json(res, 403, {ok:false,code:'ORIGIN_FORBIDDEN',message:'来源校验失败',hint:'请从房间页面发起请求'});
+      const bearer = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7).trim() : '';
+      if (!bearer && controlCoreUrl) return json(res, 401, {ok:false,code:'UNAUTHORIZED',message:'需要房间成员令牌',hint:'请使用Bearer令牌'});
+      const started=Date.now(); try { const pcm=await rawBody(req); const out=await new DomesticAsrClient({wsUrl:options.asrUrl}).transcribe(pcm); return json(res,200,{ok:true,text:out.text,engine:'domestic-9899',latencyMs:Date.now()-started,sessionId:out.sessionId}); } catch(e) { return json(res,502,{ok:false,code:'ASR_UNREACHABLE',message:'国内语音服务不可达',hint:String(e instanceof Error?e.message:e)}); }
     }
     if (u.pathname === '/api/demo/rollback' && req.method === 'POST' && controlCoreUrl && options.liveRoom?.demoAppUrl && options.liveRoom.roomId) {
       const bearer = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7).trim() : '';

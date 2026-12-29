@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { setTimeout as delay } from 'node:timers/promises';
 
 export type TurnKind='turn.partial'|'turn.final'|'turn.cancelled'|'estop.voice_trigger';
@@ -37,3 +38,9 @@ export class TurnCommitController { private pending?:{event:AsrTurnEvent; timer:
  roomClosed(allMembersConsentedEval=false){const residual=this.buffer.length; if(!allMembersConsentedEval)this.buffer=[]; return {residualBufferCount:allMembersConsentedEval?residual:0,captured:allMembersConsentedEval?this.buffer.slice():[]};}
 }
 export { mono };
+
+export interface DomesticAsrOptions { wsUrl?: string; conversationId?: string; timeoutMs?: number; maxBytes?: number; WebSocketImpl?: any; }
+export class DomesticAsrClient {
+ readonly wsUrl:string; private timeoutMs:number; private maxBytes:number; constructor(opts:DomesticAsrOptions={}) { this.wsUrl=opts.wsUrl||process.env.OPENFOB_ASR_URL||'ws://219.151.181.20:9899/ws/asr'; this.timeoutMs=opts.timeoutMs??15000; this.maxBytes=opts.maxBytes??1920000; }
+ async transcribe(pcm:Uint8Array|string, conversationId=crypto.randomUUID()):Promise<{text:string;sessionId:string}> { const data=typeof pcm==='string'?Buffer.from(pcm,'base64'):Buffer.from(pcm); if(data.length>this.maxBytes)throw new Error('音频超过60秒限制'); const WS=(globalThis as any).WebSocket; if(!WS)throw new Error('WebSocket unavailable'); const ws=new WS(this.wsUrl); const sessionId=conversationId; let timer:NodeJS.Timeout; const result=await new Promise<{text:string;sessionId:string}>((resolve,reject)=>{ let started=false,offset=0; const fail=(e:any)=>{clearTimeout(timer);try{ws.close()}catch{};reject(e)}; timer=setTimeout(()=>fail(new Error('ASR服务超时或不可达')),this.timeoutMs); ws.addEventListener('open',()=>ws.send(JSON.stringify({type:'start',language:'zh',sampleRate:16000,conversationId,gatewaySession:{assertion:'openfob-lan-session',expiresAt:new Date(Date.now()+300000).toISOString()}}))); ws.addEventListener('message',(ev:any)=>{ let msg:any; try{msg=JSON.parse(typeof ev.data==='string'?ev.data:Buffer.from(ev.data).toString())}catch{return} if(msg.type==='started'){started=true; while(offset<data.length){const chunk=Buffer.alloc(16000); data.copy(chunk,0,offset,Math.min(offset+16000,data.length)); offset+=16000; ws.send(chunk)} ws.send(JSON.stringify({type:'stop'}));} else if(msg.type==='final'){clearTimeout(timer);ws.close();resolve({text:String(msg.text||''),sessionId});} else if(msg.type==='error')fail(new Error(String(msg.message||'ASR error')));}); ws.addEventListener('error',()=>fail(new Error('ASR服务不可达或代理阻断'))); }); return result; }
+}
